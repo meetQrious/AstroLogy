@@ -10,9 +10,9 @@ class BirthProfileCreate(BaseModel):
     birth_date: date
     birth_time: time
     place_name: str = Field(min_length=1, max_length=255)
-    latitude: float = Field(ge=-90.0, le=90.0)
-    longitude: float = Field(ge=-180.0, le=180.0)
-    timezone_offset: float = Field(default=5.5, ge=-12.0, le=14.0)
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    timezone_offset: Optional[float] = Field(default=None, ge=-12.0, le=14.0)
     ayanamsa: str = Field(default="LAHIRI", min_length=1, max_length=40)
     notes: Optional[str] = Field(default=None, max_length=2000)
 

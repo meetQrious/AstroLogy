@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/api/client.ts","./src/components/authpage.tsx","./src/components/dashboardpage.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/api/client.ts","./src/components/authpage.tsx","./src/components/dashboardpage.tsx","./src/components/kundalichartsvg.tsx","./src/components/kundaliworkspace.tsx"],"version":"5.9.3"}

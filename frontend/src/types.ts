@@ -25,9 +25,118 @@ export interface BirthProfileInput {
   birth_date: string;
   birth_time: string;
   place_name: string;
+  latitude?: number;
+  longitude?: number;
+  timezone_offset?: number;
+  ayanamsa: string;
+  notes?: string;
+}
+
+export interface PlaceCandidate {
+  place_name: string;
+  latitude: number;
+  longitude: number;
+  timezone_name: string;
+  timezone_offset: number;
+}
+
+export interface PlanetPosition {
+  name: string;
+  sanskrit_name: string;
+  longitude: number;
+  rashi_index: number;
+  rashi_name: string;
+  degree_in_sign: number;
+  degree_formatted: string;
+  house: number;
+  nakshatra: string;
+  pada: number;
+  retrograde: boolean;
+  navamsa_rashi_index: number;
+  navamsa_rashi_name: string;
+}
+
+export interface HouseInfo {
+  house_number: number;
+  rashi_index: number;
+  rashi_name: string;
+  planets: string[];
+}
+
+export interface AntardashaPeriod {
+  lord: string;
+  start_date: string;
+  end_date: string;
+  is_current: boolean;
+}
+
+export interface MahadashaPeriod {
+  lord: string;
+  years: number;
+  start_date: string;
+  end_date: string;
+  is_current: boolean;
+  antardashas: AntardashaPeriod[];
+}
+
+export interface LagnaTransition {
+  shift_minutes: number;
+  time_str: string;
+  rashi_name: string;
+  navamsa_rashi_name: string;
+}
+
+export interface KundaliChartData {
+  ayanamsa: string;
+  ayanamsa_degrees: number;
+  calculated_date: string;
+  calculated_time: string;
+  place_name: string;
   latitude: number;
   longitude: number;
   timezone_offset: number;
-  ayanamsa: string;
-  notes?: string;
+  lagna: PlanetPosition;
+  planets: PlanetPosition[];
+  houses: HouseInfo[];
+  navamsa_houses: HouseInfo[];
+  mahadashas: MahadashaPeriod[];
+  nearby_transitions: LagnaTransition[];
+}
+
+export interface KundaliSummary {
+  headline: string;
+  core_personality: string;
+  strengths_and_themes: string[];
+  testable_past_events: string[];
+  rectification_note: string;
+  generated_by: "gemini" | "builtin";
+}
+
+export interface KundaliMessage {
+  id: string;
+  role: "assistant" | "user" | "system";
+  content: string;
+  chart_iteration: number;
+  time_shift_minutes: number;
+  follow_up_questions: string[];
+  created_at: string;
+}
+
+export interface KundaliSession {
+  id: string;
+  profile_id: string;
+  profile_name: string;
+  status: "draft" | "rectifying" | "confirmed";
+  iteration: number;
+  uncertainty_minutes: number;
+  original_birth_date: string;
+  original_birth_time: string;
+  current_birth_date: string;
+  current_birth_time: string;
+  total_shift_minutes: number;
+  chart: KundaliChartData;
+  summary: KundaliSummary;
+  messages: KundaliMessage[];
+  created_at: string;
+  updated_at: string;
 }

@@ -1,4 +1,10 @@
-import type { BirthProfile, BirthProfileInput, UserProfile } from "../types";
+import type {
+  BirthProfile,
+  BirthProfileInput,
+  KundaliSession,
+  PlaceCandidate,
+  UserProfile,
+} from "../types";
 
 const TOKEN_KEY = "astrology_access_token";
 
@@ -80,5 +86,57 @@ export function createBirthProfile(payload: BirthProfileInput): Promise<BirthPro
 export function deleteBirthProfile(profileId: string): Promise<void> {
   return apiFetch<void>(`/api/profiles/${profileId}`, {
     method: "DELETE",
+  });
+}
+
+export function searchPlaces(
+  query: string,
+  birthDate?: string,
+  birthTime?: string,
+): Promise<PlaceCandidate[]> {
+  const params = new URLSearchParams({ q: query });
+  if (birthDate) params.set("birth_date", birthDate);
+  if (birthTime) params.set("birth_time", birthTime);
+  return apiFetch<PlaceCandidate[]>(`/api/places/search?${params.toString()}`);
+}
+
+export function createKundaliSession(
+  profileId: string,
+  uncertaintyMinutes = 30,
+): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>("/api/kundali/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      profile_id: profileId,
+      uncertainty_minutes: uncertaintyMinutes,
+    }),
+  });
+}
+
+export function listProfileSessions(profileId: string): Promise<KundaliSession[]> {
+  return apiFetch<KundaliSession[]>(`/api/kundali/profiles/${profileId}/sessions`);
+}
+
+export function sendKundaliChat(sessionId: string, message: string): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/chat`, {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  });
+}
+
+export function shiftKundaliTime(
+  sessionId: string,
+  shiftMinutes: number,
+  reason?: string,
+): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/shift`, {
+    method: "POST",
+    body: JSON.stringify({ shift_minutes: shiftMinutes, reason }),
+  });
+}
+
+export function confirmKundaliSession(sessionId: string): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/confirm`, {
+    method: "POST",
   });
 }

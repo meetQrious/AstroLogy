@@ -1,5 +1,5 @@
 from datetime import date, datetime, time, timezone
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import Date, DateTime, Float, ForeignKey, String, Text, Time, Uuid
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.kundali_session import KundaliSession
     from app.models.user import User
 
 
@@ -44,3 +45,7 @@ class BirthProfile(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="birth_profiles")
+    kundali_sessions: Mapped[List["KundaliSession"]] = relationship(
+        back_populates="birth_profile",
+        cascade="all, delete-orphan",
+    )
