@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Dict, List, Optional, Sequence
 
 from google import genai
@@ -25,20 +26,6 @@ _RASHI_TRAITS: Dict[int, str] = {
     9: "disciplined, ambitious, structured, and focused on long-term mastery",
     10: "unconventional, systems-minded, idealistic, and socially aware",
     11: "imaginative, empathetic, contemplative, and spiritually receptive",
-}
-
-_DASHA_EVENT_THEMES: Dict[str, str] = {
-    "Sun": "authority shifts, career visibility, father-related milestones, or leadership roles",
-    "Moon": "home/residence changes, emotional turning points, travel, or mother-related focus",
-    "Mars": (
-        "bold career moves, property/vehicle matters, technical pursuits, or high-energy conflicts"
-    ),
-    "Mercury": "education, analytical/communication work, business skills, or short travels",
-    "Jupiter": "higher study, mentorship, marriage/family expansion, or financial growth",
-    "Venus": "relationships, marriage, creative pursuits, comforts, or lifestyle upgrades",
-    "Saturn": "heavy responsibilities, structured career building, delays followed by stability",
-    "Rahu": "unconventional breakthroughs, relocation/foreign links, or sudden ambition shifts",
-    "Ketu": "detachment, spiritual inquiry, sudden closures, or inward redirection",
 }
 
 
@@ -70,7 +57,48 @@ def _chart_context_dict(chart: KundaliChartData) -> dict:
     return vedic_analysis.build_rich_chart_context(chart)
 
 
-def _build_builtin_summary(profile_name: str, chart: KundaliChartData) -> KundaliSummary:
+def _sanitize_past_events(
+    events: Sequence[str],
+    chart: KundaliChartData,
+    today: Optional[date] = None,
+) -> List[str]:
+    """Clamp any ongoing end-years to current_year and drop purely future event lines."""
+    ref_today = today or date.today()
+    current_year = ref_today.year
+    cleaned: List[str] = []
+
+    range_pattern = re.compile(r"\b((?:19|20|21)\d{2})\s*[–-]\s*((?:19|20|21)\d{2})\b")
+    year_pattern = re.compile(r"\b((?:19|20|21)\d{2})\b")
+
+    for raw_item in events:
+        skip_item = False
+
+        def _clamp_range(match: re.Match[str]) -> str:
+            nonlocal skip_item
+            start_yr = int(match.group(1))
+            end_yr = int(match.group(2))
+            if start_yr > current_year:
+                skip_item = True
+                return match.group(0)
+            return vedic_analysis._format_past_year_window(start_yr, end_yr, current_year)
+
+        updated = range_pattern.sub(_clamp_range, raw_item)
+        if skip_item:
+            continue
+        if any(int(yr) > current_year for yr in year_pattern.findall(updated)):
+            continue
+        cleaned.append(updated)
+
+    if len(cleaned) < 2:
+        return vedic_analysis.build_past_testable_events(chart, ref_today)
+    return cleaned[:4]
+
+
+def _build_builtin_summary(
+    profile_name: str,
+    chart: KundaliChartData,
+    today: Optional[date] = None,
+) -> KundaliSummary:
     lagna_trait = _RASHI_TRAITS.get(chart.lagna.rashi_index, "balanced and observant")
     moon = next((p for p in chart.planets if p.name == "Moon"), chart.lagna)
     sun = next((p for p in chart.planets if p.name == "Sun"), chart.lagna)
@@ -102,21 +130,7 @@ def _build_builtin_summary(profile_name: str, chart: KundaliChartData) -> Kundal
         else "7th house partnership axis"
     )
 
-    testable_events: List[str] = []
-    for m in chart.mahadashas[:5]:
-        if m.start_date.year <= 2035:
-            theme = _DASHA_EVENT_THEMES.get(m.lord, "notable life transitions")
-            status_tag = " (Active now)" if m.is_current else ""
-            testable_events.append(
-                f"{m.start_date.year}–{m.end_date.year} ({m.lord} Mahadasha{status_tag}): "
-                f"Period linked with {theme}."
-            )
-
-    if not testable_events:
-        testable_events.append(
-            f"Moon in {moon.rashi_name} ({moon.nakshatra} Pada {moon.pada}) "
-            "shapes emotional responses."
-        )
+    testable_events = vedic_analysis.build_past_testable_events(chart, today=today)
 
     strengths = [
         f"Lagna in {chart.lagna.rashi_name} at {chart.lagna.degree_formatted} "
@@ -179,28 +193,40 @@ async def generate_kundali_summary(
 ) -> KundaliSummary:
     """Generate a Kundali summary using Gemini if configured, else deterministic fallback."""
     settings = get_settings()
+    today = date.today()
     if settings.gemini_api_key:
         prompt = (
             "You are an expert Vedic (Jyotish) astrologer helping a user verify their Kundali.\n"
             f"Native name: {profile_name}\n"
+            f"Current date: {today.isoformat()} (current year: {today.year})\n"
             f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n\n"
             "Write a clear, grounded summary so the user can fact-check against real life:\n"
             "- headline: short title with Lagna and Moon Rashi\n"
             "- core_personality: 2-3 concise sentences based on Lagna, Moon, Sun, and D9 Lagna\n"
             "- strengths_and_themes: 3-4 specific points referencing houses and planets\n"
-            "- testable_past_events: 3-4 specific dated windows from Mahadasha timeline so the "
-            "user can say whether past events were right, half right, or wrong\n"
+            "- testable_past_events: 3-4 specific dated Antardasha windows from "
+            "vimshottari_dashas_and_antardashas strictly between birth year "
+            f"({chart.calculated_date.year}) and current year ({today.year}) — NEVER include "
+            f"any year after {today.year} (clamp active periods to {today.year}). Ground each "
+            "item in THIS chart's Lagna, specific houses ruled/occupied by the Mahadasha & "
+            "Antardasha lords, conjunctions, and the native's realistic age during that window "
+            "(never suggest career/marriage during early childhood), so two people with the same "
+            "Moon Rashi but different Lagnas get distinct testable events\n"
             "- rectification_note: mention how close the Lagna/Navamsa degree is to a boundary."
         )
         try:
             raw = await asyncio.to_thread(_call_gemini_json, prompt, _GeminiSummaryPayload)
             if raw:
                 parsed = _GeminiSummaryPayload.model_validate_json(raw)
-                return KundaliSummary(**parsed.model_dump(), generated_by="gemini")
+                data = parsed.model_dump()
+                data["testable_past_events"] = _sanitize_past_events(
+                    data["testable_past_events"], chart, today=today
+                )
+                return KundaliSummary(**data, generated_by="gemini")
         except Exception:
             pass
 
-    return _build_builtin_summary(profile_name, chart)
+    return _build_builtin_summary(profile_name, chart, today=today)
 
 
 def _parse_explicit_shift(message: str) -> Optional[int]:
