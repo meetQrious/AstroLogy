@@ -37,6 +37,13 @@ def test_profession_and_marriage_analysis_matches_chart() -> None:
     assert "Academic Houses:" in edu_text
     assert "**" not in edu_text
 
+    assert vedic_analysis.detect_topics("what is the financial status of prince") == ["finance"]
+    fin_text = vedic_analysis.analyze_topic_from_chart(chart, "finance")
+    assert "In Simple Words:" in fin_text
+    assert "How Money & Assets Build:" in fin_text
+    assert "Chart Basis:" in fin_text
+    assert "**" not in fin_text
+
 
 def test_detect_topics_and_aspects() -> None:
     assert vedic_analysis.detect_topics("Tell me about my profession and marriage") == [
@@ -80,3 +87,55 @@ def test_year_and_timing_analysis_has_no_raw_stars() -> None:
 
     windows = vedic_analysis.find_topic_timing_windows(chart, "marriage")
     assert len(windows) >= 1
+
+
+def test_marriage_timing_windows_are_realistic_and_sensitivity_differs() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 7, 8),
+        birth_time=time(23, 50),
+        place_name="Jamnagar, Gujarat, India",
+        latitude=22.4707,
+        longitude=70.0577,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    marriage_reply = vedic_analysis.analyze_topic_from_chart(
+        chart, "marriage", include_timing_windows=True
+    )
+    assert "Your strongest upcoming marriage window is" in marriage_reply
+    assert "2059" not in marriage_reply
+    assert "2066" not in marriage_reply
+    assert "moves D9 Navamsa Lagna to Kanya" not in marriage_reply
+
+
+def test_birth_info_children_health_dasha_and_planet_questions() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 7, 8),
+        birth_time=time(23, 50),
+        place_name="Jamnagar, Gujarat, India",
+        latitude=22.4707,
+        longitude=70.0577,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+
+    assert vedic_analysis.detect_topics("what is my birth date.?") == ["birth_info"]
+    birth_reply = vedic_analysis.analyze_topic_from_chart(
+        chart, "birth_info", profile_name="Khushali"
+    )
+    assert "2001-07-08" in birth_reply
+    assert "23:50" in birth_reply
+    assert "Khushali" in birth_reply
+
+    assert vedic_analysis.detect_topics("how many kids i will have.?") == ["children"]
+    kids_reply = vedic_analysis.analyze_topic_from_chart(chart, "children")
+    assert "In Simple Words:" in kids_reply
+    assert "House 5" in kids_reply
+
+    assert vedic_analysis.detect_topics("how is my health?") == ["health"]
+    health_reply = vedic_analysis.analyze_topic_from_chart(chart, "health")
+    assert "In Simple Words:" in health_reply
+
+    planet_reply = vedic_analysis.analyze_planet_or_house(chart, "where is my jupiter?")
+    assert planet_reply is not None
+    assert "Jupiter in Your Chart" in planet_reply

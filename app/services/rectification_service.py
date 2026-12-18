@@ -200,7 +200,8 @@ async def generate_kundali_summary(
             f"Native name: {profile_name}\n"
             f"Current date: {today.isoformat()} (current year: {today.year})\n"
             f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n\n"
-            "Write a clear, grounded summary so the user can fact-check against real life:\n"
+            "Write a clear, grounded summary in simple, everyday English (avoid heavy Sanskrit "
+            "jargon without explaining what it means in real life) so the user can fact-check:\n"
             "- headline: short title with Lagna and Moon Rashi\n"
             "- core_personality: 2-3 concise sentences based on Lagna, Moon, Sun, and D9 Lagna\n"
             "- strengths_and_themes: 3-4 specific points referencing houses and planets\n"
@@ -282,6 +283,7 @@ def _builtin_rectification_turn(
     total_shift_minutes: int,
     user_message: str,
     tried_shifts: Sequence[int],
+    profile_name: str = "Native",
 ) -> RectificationDecision:
     lower = user_message.lower()
     topics = vedic_analysis.detect_topics(user_message)
@@ -376,33 +378,40 @@ def _builtin_rectification_turn(
                         chart,
                         t,
                         include_timing_windows=timing_asked and not years,
+                        profile_name=profile_name,
                     )
                 )
         elif not years:
-            active_maha = next((m for m in chart.mahadashas if m.is_current), None)
-            active_antar = (
-                next((a for a in active_maha.antardashas if a.is_current), None)
-                if active_maha
-                else None
-            )
-            dasha_line = (
-                f"Active period: {active_maha.lord} Mahadasha"
-                + (f" / {active_antar.lord} Antardasha" if active_antar else "")
-                if active_maha
-                else "Current Dasha active"
-            )
-            sections.append(
-                f"Current Chart Overview ({chart.lagna.rashi_name} Lagna, "
-                f"Navamsa {chart.lagna.navamsa_rashi_name})\n"
-                f"• {dasha_line}.\n"
-                "• Ask about a specific area (profession, marriage, education, finance, "
-                "relocation) or a specific year (for example: 'How is 2027 for marriage?')."
-            )
+            planet_or_house = vedic_analysis.analyze_planet_or_house(chart, user_message)
+            if planet_or_house:
+                sections.append(planet_or_house)
+            else:
+                active_maha = next((m for m in chart.mahadashas if m.is_current), None)
+                active_antar = (
+                    next((a for a in active_maha.antardashas if a.is_current), None)
+                    if active_maha
+                    else None
+                )
+                dasha_line = (
+                    f"Active period: {active_maha.lord} Mahadasha"
+                    + (f" / {active_antar.lord} Antardasha" if active_antar else "")
+                    if active_maha
+                    else "Current Dasha active"
+                )
+                sections.append(
+                    f"Chart Overview for {profile_name} ({chart.lagna.rashi_name} Lagna, "
+                    f"Navamsa {chart.lagna.navamsa_rashi_name})\n"
+                    f"• {dasha_line}.\n"
+                    "• I didn't recognize a specific topic in that question. Ask about: "
+                    "birth details (date, time, Rashi, Lagna), profession, marriage & timing, "
+                    "kids/children, education, money/property, health, relocation, siblings, "
+                    "current Dasha, any planet/house, or a year (e.g. 'How is 2027?')."
+                )
 
         verify_prompts = [
             f"• {vedic_analysis._TOPIC_CONFIGS[t].verification_question}"
             for t in topics[:2]
-            if t in vedic_analysis._TOPIC_CONFIGS
+            if t in vedic_analysis._TOPIC_CONFIGS and t != "birth_info"
         ]
         reply = "\n\n".join(sections)
         if verify_prompts:
@@ -511,6 +520,10 @@ async def analyze_rectification_turn(
             f"Recent conversation:\n{json.dumps(list(history[-8:]), indent=2)}\n\n"
             f"User's latest message: {user_message}\n\n"
             "Instructions:\n"
+            "0. Style: Always write in warm, clear, easy-to-understand everyday English. Lead with "
+            "the practical real-life answer first ('In Simple Words: ...') before briefly citing "
+            "the supporting houses/planets, and never dump raw degree/Navamsa telemetry without "
+            "explaining what it means.\n"
             "1. If the user asks about a specific topic—profession (10th house), marriage (7th & "
             "D9: explicitly specify Love vs Arranged vs Semi-Arranged indicators from 5th/7th/9th/"
             "11th/Venus/Rahu/Jupiter links AND likely marriage year windows), education (4th/5th/"
@@ -550,4 +563,5 @@ async def analyze_rectification_turn(
         total_shift_minutes=total_shift_minutes,
         user_message=user_message,
         tried_shifts=tried_shifts,
+        profile_name=profile_name,
     )
