@@ -140,3 +140,9 @@ export function confirmKundaliSession(sessionId: string): Promise<KundaliSession
     method: "POST",
   });
 }
+
+export function refreshKundaliSession(sessionId: string): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/refresh`, {
+    method: "POST",
+  });
+}

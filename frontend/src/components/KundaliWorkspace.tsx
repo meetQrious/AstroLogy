@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  RefreshCw,
   Send,
   Sparkles,
 } from "lucide-react";
 
 import {
   confirmKundaliSession,
+  refreshKundaliSession,
   sendKundaliChat,
   shiftKundaliTime,
 } from "../api/client";
@@ -145,6 +147,20 @@ export function KundaliWorkspace({
     }
   }
 
+  async function handleRefresh() {
+    if (sending) return;
+    setError(null);
+    setSending(true);
+    try {
+      const updated = await refreshKundaliSession(session.id);
+      onSessionUpdate(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh summary.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   const latestAssistantMsg = [...session.messages]
     .reverse()
     .find((m) => m.role === "assistant");
@@ -181,6 +197,15 @@ export function KundaliWorkspace({
           >
             {session.status === "confirmed" ? "Confirmed" : "Rectifying"}
           </span>
+          <button
+            type="button"
+            className="ghost-btn"
+            disabled={sending}
+            onClick={handleRefresh}
+            title="Recompute chart summary"
+          >
+            <RefreshCw size={14} /> Refresh
+          </button>
           <button
             type="button"
             className="ghost-btn"

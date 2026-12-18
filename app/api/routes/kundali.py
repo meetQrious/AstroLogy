@@ -98,3 +98,13 @@ async def confirm_session(
 ) -> KundaliSessionResponse:
     """Confirm satisfaction with the rectified Kundali and persist the adjusted time."""
     return await kundali_session_service.confirm_session(db, current_user.id, session_id)
+
+
+@router.post("/sessions/{session_id}/refresh", response_model=KundaliSessionResponse)
+async def refresh_session(
+    session_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> KundaliSessionResponse:
+    """Recompute chart and summary for an existing session."""
+    return await kundali_session_service.refresh_session_summary(db, current_user.id, session_id)

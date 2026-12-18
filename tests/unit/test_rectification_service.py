@@ -112,3 +112,36 @@ def test_sanitize_past_events_clamps_ongoing_and_drops_future() -> None:
     assert len(sanitized) == 2
     assert sanitized[0].startswith("2006–2024")
     assert sanitized[1].startswith("2024–2026")
+
+
+def test_kanya_lagna_stellium_events_are_distinct_and_non_contradictory() -> None:
+    # Kanya Lagna: Su/Me/Ju/Sa in H9, Mo in H8, Ma/Ke in H4, Ve in H7
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 5, 20),
+        birth_time=time(15, 32),
+        place_name="Ahmedabad, India",
+        latitude=23.0225,
+        longitude=72.5714,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    today = date(2026, 12, 18)
+    summary = rectification_service._build_builtin_summary("Native", chart, today=today)
+    joined = "\n".join(summary.testable_past_events)
+
+    assert len(summary.testable_past_events) == 4
+    # Must not repeat identical "school/board exams" text across different eras
+    assert joined.count("board/entrance prep") <= 1
+    assert joined.count("middle-school shift") <= 1
+    # Ketu in H4 must not falsely claim "domestic stability" or append "retrograde" for Ketu
+    assert "domestic stability" not in joined
+    if "Venus/Ketu" in joined:
+        ketu_line = next(line for line in summary.testable_past_events if "Venus/Ketu" in line)
+        assert "retrograde" not in ketu_line
+    # Venus in Meena should be recognized as exalted
+    assert "exalted" in joined
+    # 2023-2026 Venus/Mercury (age ~23, H10 lord with H7 lord Jupiter, Venus exalted in H7)
+    merc_line = next(line for line in summary.testable_past_events if "Venus/Mercury" in line)
+    assert "career" in merc_line or "job" in merc_line
+    assert "relationship" in merc_line or "marriage" in merc_line
+    assert "university/higher degree" not in merc_line

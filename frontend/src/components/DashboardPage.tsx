@@ -16,6 +16,7 @@ import {
   deleteBirthProfile,
   listBirthProfiles,
   listProfileSessions,
+  refreshKundaliSession,
   searchPlaces,
 } from "../api/client";
 import type {
@@ -139,7 +140,8 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
     try {
       const existing = await listProfileSessions(profileId);
       if (existing.length > 0) {
-        setActiveSession(existing[0]);
+        const refreshed = await refreshKundaliSession(existing[0].id);
+        setActiveSession(refreshed);
       } else {
         const created = await createKundaliSession(profileId, 30);
         setActiveSession(created);

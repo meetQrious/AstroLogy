@@ -209,9 +209,11 @@ async def generate_kundali_summary(
             f"({chart.calculated_date.year}) and current year ({today.year}) — NEVER include "
             f"any year after {today.year} (clamp active periods to {today.year}). Ground each "
             "item in THIS chart's Lagna, specific houses ruled/occupied by the Mahadasha & "
-            "Antardasha lords, conjunctions, and the native's realistic age during that window "
-            "(never suggest career/marriage during early childhood), so two people with the same "
-            "Moon Rashi but different Lagnas get distinct testable events\n"
+            "Antardasha lords, planetary dignity (exalted/own/debilitated), conjunctions, "
+            "separative planets (Ketu/Rahu/Saturn), and realistic age during that window "
+            "(never suggest career/marriage during childhood, and ensure distinct life themes "
+            "across events), so two people with the same Moon Rashi but different Lagnas get "
+            "distinct testable events\n"
             "- rectification_note: mention how close the Lagna/Navamsa degree is to a boundary."
         )
         try:

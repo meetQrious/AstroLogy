@@ -52,6 +52,14 @@ async def test_minimal_profile_kundali_rectification_and_confirm(client: AsyncCl
     assert len(session["summary"]["testable_past_events"]) >= 1
     assert len(session["messages"]) == 1
 
+    # Refresh summary endpoint preserves iteration and messages
+    refresh_res = await client.post(
+        f"/api/kundali/sessions/{session_id}/refresh",
+        headers=headers_a,
+    )
+    assert refresh_res.status_code == 200
+    assert refresh_res.json()["iteration"] == 1
+
     # Cross-user isolation
     forbidden = await client.get(f"/api/kundali/sessions/{session_id}", headers=headers_b)
     assert forbidden.status_code == 404

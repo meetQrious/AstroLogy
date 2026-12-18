@@ -735,99 +735,172 @@ def analyze_topic_from_chart(
 _HOUSE_STAGE_THEMES: Dict[int, Dict[str, str]] = {
     1: {
         "child": "early health, physical growth, and family attention",
+        "preteen": "personal confidence, growth spurt, and health routine",
         "teen": "confidence, health, and personal independence",
-        "young_adult": "self-direction, health/fitness, and a fresh personal start",
+        "college_age": "self-direction, personal independence, and a fresh start",
+        "early_career": "personal independence, new life direction, and identity shift",
         "adult": "personal identity, health focus, and self-initiated changes",
     },
     2: {
         "child": "early family environment and schooling",
-        "teen": "family focus, speech/communication, and school expenses",
-        "young_adult": "first earnings, family finances, or speech/communication roles",
+        "preteen": "family focus, speech/communication, and school expenses",
+        "teen": "family values, communication skills, and school finances",
+        "college_age": "family support, communication skills, or early side earnings",
+        "early_career": "independent income, savings start, or family financial responsibility",
         "adult": "income/savings shifts, family responsibilities, or asset decisions",
     },
     3: {
         "child": "siblings, curiosity, and local travel",
-        "teen": "sibling milestones, hands-on skills, and short trips",
-        "young_adult": "self-started projects, communication/tech skills, and short travel",
-        "adult": "entrepreneurial effort, media/communication work, or sibling events",
+        "preteen": "sibling milestones, hobbies/skills, and short trips",
+        "teen": "communication skills, competitive courage, and sibling events",
+        "college_age": "self-started projects, tech/media skills, and short travel",
+        "early_career": "skill-building, job interviews/travel, or sibling milestones",
+        "adult": "entrepreneurial initiative, communication work, or sibling events",
     },
     4: {
         "child": "home changes, mother's care, and early schooling",
-        "teen": "school/board exams, home environment shifts, or mother-related focus",
-        "young_adult": "college/degree studies, moving homes, or vehicle/comfort upgrades",
-        "adult": "home/property move or purchase, vehicle upgrade, and domestic stability",
+        "preteen": "middle-school shift, home changes, or mother-related focus",
+        "teen": "board/entrance prep, home environment shifts, or mother-related focus",
+        "college_age": "college/degree foundation, hostel/residence shift, or vehicle use",
+        "early_career": "residence/city shift for work, vehicle/comfort upgrade, or home change",
+        "adult": "home/property decision, residence shift, or domestic restructuring",
     },
     5: {
         "child": "early learning and creative play",
-        "teen": "academic exams, creative talents, or competitive interests",
-        "young_adult": "higher/specialized study, romance/dating, or creative work",
+        "preteen": "school creativity, academic focus, and hobbies",
+        "teen": "stream selection, competitive exams, and creative talents",
+        "college_age": "specialized degree study, romance/dating, or creative work",
+        "early_career": "specialized skill/certifications, romance, or creative projects",
         "adult": "creative/advisory projects, speculation, or children-related milestones",
     },
     6: {
         "child": "daily routine adjustments or minor health sensitivity",
-        "teen": "competitive exams, sports discipline, or routine health care",
-        "young_adult": "competitive interviews/exams, heavy workload, or health discipline",
+        "preteen": "school discipline, sports, or routine health care",
+        "teen": "competitive exams, disciplined routine, or health care",
+        "college_age": "competitive entrance/interviews, heavy workload, or routine discipline",
+        "early_career": "job competition/interviews, workplace effort, or routine demands",
         "adult": "service/work pressure, overcoming rivals/disputes, or health management",
     },
     7: {
         "child": "early social play and family outings",
-        "teen": "close friendships and peer/public interactions",
-        "young_adult": "serious relationship/partnership or early marriage discussions",
+        "preteen": "close friendships and peer interactions",
+        "teen": "peer partnerships and social visibility",
+        "college_age": "close relationship/dating or key peer partnerships",
+        "early_career": "serious relationship, marriage talks, or key client/work partnerships",
         "adult": "marriage/committed partnership milestone, business tie-up, or client growth",
     },
     8: {
         "child": "sudden family routine shifts or minor health sensitivity",
-        "teen": "unexpected environment changes or deep analytical interests",
-        "young_adult": "sudden pivot in study/residence or deep technical/research focus",
-        "adult": "major life/career reset, research depth, or shared/tax/inheritance matters",
+        "preteen": "unexpected school/home adjustments or deep curiosity",
+        "teen": "unexpected environment changes or deep analytical focus",
+        "college_age": "sudden pivot in study/residence or deep technical/research focus",
+        "early_career": "sudden career/city pivot, research work, or deep transition",
+        "adult": "major career/life reset, research depth, or shared/tax/insurance matters",
     },
     9: {
         "child": "father/elder guidance and family travels",
-        "teen": "mentorship, father-related milestone, or long-distance travel",
-        "young_adult": "university/higher study, mentors, or long-distance/foreign travel",
+        "preteen": "mentors/teachers, father-related milestone, or family travel",
+        "teen": "mentorship, higher-study direction, or long-distance travel",
+        "college_age": "university/higher degree, mentors, or long-distance/foreign travel",
+        "early_career": "career fortune/mentors, postgrad or work travel, or father milestone",
         "adult": "higher learning, advisory roles, long travel, or father-related events",
     },
     10: {
         "child": "parental career/status changes affecting the home",
+        "preteen": "school responsibilities or parental career shifts",
         "teen": "school leadership, career stream choice, or parental work shifts",
-        "young_adult": "first job/internship, career launch, or public recognition",
+        "college_age": "internships, campus placements, or early career direction",
+        "early_career": "full-time career start, job switch, or professional recognition",
         "adult": "job change, promotion, leadership responsibility, or public status shift",
     },
     11: {
         "child": "elder sibling milestones and family gains",
-        "teen": "friend circle expansion, school awards, or elder sibling events",
-        "young_adult": "social/professional networking, side income, or achieving key goals",
+        "preteen": "friend circle expansion, school awards, or elder sibling events",
+        "teen": "friend network growth, achievements, or elder sibling milestones",
+        "college_age": "campus/social networking, first stipends, or key goals met",
+        "early_career": "salary/income growth, professional network, or goal achievement",
         "adult": "income growth, promotions/gains, influential network, or major goals met",
     },
     12: {
         "child": "family travel/relocation or sleep/health sensitivity",
+        "preteen": "staying away briefly, travel, or quiet inward focus",
         "teen": "staying away/hostel life, foreign interest, or heightened expenses",
-        "young_adult": "relocation away from hometown/abroad, high expenses, or quiet study",
+        "college_age": "relocation away from hometown/abroad, high expenses, or quiet study",
+        "early_career": "moving to another city/abroad for work, MNC links, or rising expenses",
         "adult": "foreign relocation/MNC links, major expenses, or introspective retreat",
     },
+}
+
+_SEPARATIVE_PLANETS = {"Ketu", "Rahu", "Saturn", "Mars"}
+
+_PLANET_HOUSE_OVERRIDES: Dict[Tuple[str, int, str], str] = {
+    ("Ketu", 4, "college_age"): "living away from birthplace/home or detached domestic routine",
+    ("Ketu", 4, "early_career"): (
+        "living away from birthplace, residence relocation, or restless home life"
+    ),
+    ("Ketu", 4, "adult"): (
+        "living away from birthplace, residence relocation, or restless home life"
+    ),
+    ("Rahu", 4, "college_age"): "unconventional residence shift or moving away for college",
+    ("Rahu", 4, "early_career"): "sudden city/residence move for work or unconventional living",
+    ("Rahu", 4, "adult"): "sudden residence/city change or unconventional property/home move",
+    ("Mars", 4, "adult"): "property/vehicle action, renovation, or heated domestic changes",
+    ("Ketu", 7, "adult"): "re-evaluation or distance in close partnerships",
+    ("Rahu", 10, "college_age"): "unconventional career start, tech pivot, or MNC/foreign link",
+    ("Rahu", 10, "early_career"): "unconventional career start, tech pivot, or MNC/foreign role",
+    ("Rahu", 10, "adult"): "sudden career pivot, unconventional role, or foreign/MNC breakthrough",
+    ("Saturn", 10, "adult"): "heavy work responsibilities and steady rise through effort",
+}
+
+_DIGNITY_TABLE: Dict[str, Tuple[int, Tuple[int, ...], int]] = {
+    "Sun": (0, (4,), 6),
+    "Moon": (1, (3,), 7),
+    "Mars": (9, (0, 7), 3),
+    "Mercury": (5, (2, 5), 11),
+    "Jupiter": (3, (8, 11), 9),
+    "Venus": (11, (1, 6), 5),
+    "Saturn": (6, (9, 10), 0),
 }
 
 _PLANET_EVENT_FLAVOR: Dict[str, str] = {
     "Sun": "authority or visibility",
     "Moon": "emotional or home shifts",
     "Mars": "bold action or friction",
-    "Mercury": "study, analytics, or trade",
+    "Mercury": "study, analytics, or career decisions",
     "Jupiter": "growth, guidance, or expansion",
     "Venus": "relationships, comforts, or creative style",
-    "Saturn": "steady effort or delayed rewards",
+    "Saturn": "steady effort or structured duties",
     "Rahu": "unconventional breakthroughs or sudden shifts",
-    "Ketu": "detachment, closures, or niche focus",
+    "Ketu": "detachment, relocation away from roots, or niche focus",
 }
 
 
 def _age_stage(age: int) -> str:
-    if age < 12:
+    if age < 11:
         return "child"
+    if age < 15:
+        return "preteen"
     if age < 18:
         return "teen"
-    if age < 25:
-        return "young_adult"
+    if age < 22:
+        return "college_age"
+    if age < 26:
+        return "early_career"
     return "adult"
+
+
+def _planet_dignity_label(planet_name: str, rashi_index: int) -> Optional[str]:
+    entry = _DIGNITY_TABLE.get(planet_name)
+    if not entry:
+        return None
+    exalted_sign, own_signs, debil_sign = entry
+    if rashi_index == exalted_sign:
+        return "exalted"
+    if rashi_index in own_signs:
+        return "own sign"
+    if rashi_index == debil_sign:
+        return "debilitated"
+    return None
 
 
 def _planet_activated_houses(chart: KundaliChartData, planet_name: str) -> List[int]:
@@ -840,7 +913,6 @@ def _planet_activated_houses(chart: KundaliChartData, planet_name: str) -> List[
         if h not in ordered:
             ordered.append(h)
 
-    # Rahu/Ketu channel their sign dispositor heavily in addition to their occupied house
     if planet_name in ("Rahu", "Ketu") and placed is not None:
         house_info = _find_house(chart.houses, placed)
         dispositor = RASHI_LORDS[house_info.rashi_index]
@@ -853,6 +925,94 @@ def _planet_activated_houses(chart: KundaliChartData, planet_name: str) -> List[
     return ordered
 
 
+def _rank_houses_for_period(
+    chart: KundaliChartData,
+    maha_lord: str,
+    antar_lord: str,
+    stage: str,
+    recently_used_houses: set[int],
+) -> List[int]:
+    """Score houses 1..12 for a specific Mahadasha/Antardasha and age stage."""
+    scores: Dict[int, float] = {h: 0.0 for h in range(1, 13)}
+    aspects = compute_house_aspects(chart.planets)
+
+    antar_ruled, antar_placed = _lord_connections(chart, antar_lord)
+    maha_ruled, maha_placed = _lord_connections(chart, maha_lord)
+
+    conj_names: List[str] = []
+    if antar_placed is not None:
+        scores[antar_placed] += 4.5
+        conj_names = [
+            p.rstrip("*")
+            for p in _find_house(chart.houses, antar_placed).planets
+            if p.rstrip("*") != antar_lord
+        ]
+        for cname in conj_names:
+            c_ruled, _ = _lord_connections(chart, cname)
+            for h in c_ruled:
+                scores[h] += 2.2
+
+    for h in antar_ruled:
+        scores[h] += 4.8 if h in (1, 4, 5, 7, 9, 10, 11) else 3.0
+
+    # Rahu/Ketu dispositor weighting (if Ketu/Rahu sits in a house, highlight its dispositor's role)
+    if antar_lord in ("Rahu", "Ketu") and antar_placed is not None:
+        disp = RASHI_LORDS[_find_house(chart.houses, antar_placed).rashi_index]
+        disp_ruled, disp_placed = _lord_connections(chart, disp)
+        if disp_placed is not None:
+            scores[disp_placed] += 2.0
+        for h in disp_ruled:
+            # For Ketu in H4, avoid attributing romantic breakup unless Ketu itself sits in H7
+            if antar_lord == "Ketu" and h == 7 and antar_placed != 7:
+                continue
+            scores[h] += 1.8
+
+    # Mahadasha lord resonance
+    if maha_placed is not None:
+        scores[maha_placed] += 2.8
+    for h in maha_ruled:
+        scores[h] += 2.0
+
+    # Strong Kendra/Trikona resonance when Mahadasha & Antardasha link H7/H10 in career/adult ages
+    if stage in ("early_career", "adult"):
+        if 10 in antar_ruled or antar_placed == 10:
+            scores[10] += 2.0
+        if (maha_placed == 7 or 7 in maha_ruled) and (
+            7 in antar_ruled or any(7 in _lord_connections(chart, c)[0] for c in conj_names)
+        ):
+            scores[7] += 2.2
+
+    # Parashari aspect from Antardasha planet
+    for h, aspectors in aspects.items():
+        if antar_lord in aspectors:
+            scores[h] += 1.5
+
+    # Gentle stage relevance tiebreaker so planet's actual placement & lordships dominate
+    stage_boosts: Dict[str, Tuple[int, ...]] = {
+        "child": (4, 1, 2, 3, 9),
+        "preteen": (4, 3, 5, 2, 9),
+        "teen": (4, 5, 9, 3, 6),
+        "college_age": (9, 5, 4, 12, 10, 7, 11),
+        "early_career": (10, 7, 9, 11, 2, 12, 4),
+        "adult": (10, 7, 11, 4, 12, 9, 2),
+    }
+    for rank, h in enumerate(stage_boosts.get(stage, ())):
+        scores[h] += max(0.2, 1.4 - rank * 0.18)
+
+    if stage in ("child", "preteen"):
+        scores[7] -= 4.0
+        scores[10] -= 4.0
+
+    # Gently diversify consecutive events without suppressing core career/marriage houses
+    for h in recently_used_houses:
+        if h not in (7, 10) or stage not in ("early_career", "adult"):
+            if h != antar_placed:
+                scores[h] -= 2.2
+
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    return [h for h, score in ranked if score > 0][:2] or [1]
+
+
 def _format_past_year_window(start_year: int, end_year: int, current_year: int) -> str:
     """Format a year range clamped so it never exceeds current_year."""
     bounded_start = min(start_year, current_year)
@@ -862,12 +1022,32 @@ def _format_past_year_window(start_year: int, end_year: int, current_year: int) 
     return f"{bounded_start}–{bounded_end}"
 
 
+def _format_past_period_window(
+    start_date: date,
+    end_date: date,
+    today: date,
+) -> str:
+    """Format a period window clamped so it never exceeds today."""
+    current_year = today.year
+    bounded_start = min(start_date, today)
+    bounded_end = min(end_date, today)
+    if bounded_start.year >= bounded_end.year:
+        if (bounded_end - bounded_start).days >= 45:
+            return (
+                f"{bounded_start.strftime('%b')}–"
+                f"{bounded_end.strftime('%b %Y')}"
+            )
+        return str(min(start_date.year, current_year))
+    return f"{min(start_date.year, current_year)}–{min(end_date.year, current_year)}"
+
+
 def _describe_antardasha_event(
     chart: KundaliChartData,
     maha: MahadashaPeriod,
     antar: AntardashaPeriod,
     today: date,
-) -> str:
+    recently_used_houses: Optional[set[int]] = None,
+) -> Tuple[str, List[int]]:
     """Build a Lagna-specific, age-appropriate past-event verification line."""
     birth_year = chart.calculated_date.year
     current_year = today.year
@@ -876,59 +1056,81 @@ def _describe_antardasha_event(
     stage = _age_stage(mid_age)
 
     antar_pos = _find_planet(chart, antar.lord)
+    maha_pos = _find_planet(chart, maha.lord)
     antar_ruled, antar_placed = _lord_connections(chart, antar.lord)
     maha_ruled, maha_placed = _lord_connections(chart, maha.lord)
 
-    # Combine activated houses, prioritizing Antardasha planet's placement & lordships
-    combined_houses: List[int] = []
-    for h in _planet_activated_houses(chart, antar.lord) + _planet_activated_houses(
-        chart, maha.lord
-    ):
-        if h not in combined_houses:
-            combined_houses.append(h)
+    chosen_houses = _rank_houses_for_period(
+        chart,
+        maha_lord=maha.lord,
+        antar_lord=antar.lord,
+        stage=stage,
+        recently_used_houses=recently_used_houses or set(),
+    )
 
-    # Pick top 2 distinct house themes tailored to native's age stage
-    priority_order = (10, 7, 4, 9, 11, 12, 5, 8, 6, 3, 2, 1)
-    chosen_houses = [h for h in combined_houses if h in priority_order][:2]
-    if not chosen_houses:
-        chosen_houses = [1]
-
-    themes = [_HOUSE_STAGE_THEMES[h][stage] for h in chosen_houses]
+    themes: List[str] = []
+    for h in chosen_houses:
+        override = _PLANET_HOUSE_OVERRIDES.get((antar.lord, h, stage))
+        if not override and antar.lord in _SEPARATIVE_PLANETS and h == 4:
+            override = _PLANET_HOUSE_OVERRIDES.get(("Ketu", 4, stage))
+        themes.append(override or _HOUSE_STAGE_THEMES[h][stage])
     theme_text = " alongside ".join(themes) if len(themes) == 2 else themes[0]
 
-    # Build concise chart-grounding note (Lagna-dependent house & conjunctions)
     grounding_parts: List[str] = []
     if antar_ruled:
         ruled_str = "/".join(f"H{h}" for h in antar_ruled)
-        grounding_parts.append(f"{antar.lord} ({ruled_str} lord in H{antar_placed or '?'})")
+        conj = (
+            [
+                p.rstrip("*")
+                for p in _find_house(chart.houses, antar_placed).planets
+                if p.rstrip("*") != antar.lord
+            ]
+            if antar_placed is not None
+            else []
+        )
+        conj_str = f" with {', '.join(conj[:3])}" if conj else ""
+        grounding_parts.append(
+            f"{antar.lord} ({ruled_str} lord in H{antar_placed or '?'}{conj_str})"
+        )
     elif antar_placed is not None:
         conj = [
-            p
+            p.rstrip("*")
             for p in _find_house(chart.houses, antar_placed).planets
             if p.rstrip("*") != antar.lord
         ]
-        conj_str = f" with {', '.join(conj[:2])}" if conj else ""
+        conj_str = f" with {', '.join(conj[:3])}" if conj else ""
         grounding_parts.append(f"{antar.lord} in H{antar_placed}{conj_str}")
 
+    if antar_pos and antar.lord not in ("Rahu", "Ketu"):
+        dignity = _planet_dignity_label(antar.lord, antar_pos.rashi_index)
+        if dignity:
+            grounding_parts.append(dignity)
+        if antar_pos.retrograde:
+            grounding_parts.append("retrograde")
+
     if maha.lord != antar.lord:
+        m_dignity = (
+            _planet_dignity_label(maha.lord, maha_pos.rashi_index) if maha_pos else None
+        )
+        m_dig_tag = f", {m_dignity}" if m_dignity else ""
         if maha_ruled:
             m_ruled_str = "/".join(f"H{h}" for h in maha_ruled)
-            grounding_parts.append(f"{maha.lord} {m_ruled_str}->H{maha_placed or '?'}")
+            grounding_parts.append(
+                f"{maha.lord} {m_ruled_str}->H{maha_placed or '?'}{m_dig_tag}"
+            )
         elif maha_placed is not None:
-            grounding_parts.append(f"{maha.lord} in H{maha_placed}")
-
-    if antar_pos and antar_pos.retrograde:
-        grounding_parts.append("retrograde")
+            grounding_parts.append(f"{maha.lord} in H{maha_placed}{m_dig_tag}")
 
     grounding = "; ".join(grounding_parts)
     flavor = _PLANET_EVENT_FLAVOR.get(antar.lord, "notable shifts")
-    window = _format_past_year_window(antar.start_date.year, antar.end_date.year, current_year)
+    window = _format_past_period_window(antar.start_date, antar.end_date, today)
     status_tag = " · Active now" if antar.is_current else ""
 
-    return (
+    text = (
         f"{window} ({maha.lord}/{antar.lord} Antardasha{status_tag} · {grounding}): "
         f"Age ~{mid_age} phase pointing to {theme_text}, marked by {flavor}."
     )
+    return text, chosen_houses
 
 
 def build_past_testable_events(
@@ -971,7 +1173,6 @@ def build_past_testable_events(
             ]
         return ["Current Lagna and Moon placement shape overall life patterns."]
 
-    # Prefer verifiable age >= 12 and within recent 24 years when enough candidates exist
     recent_floor = max(birth_year + 12, current_year - 24)
     verifiable = [
         c for c in candidates if min(c[2].end_date.year, current_year) >= recent_floor
@@ -987,7 +1188,6 @@ def build_past_testable_events(
     current_pair = next(((m, a) for _, m, a in verifiable if a.is_current), None)
     older_pool = [c for c in verifiable if not c[2].is_current]
 
-    # Divide earlier verifiable timeline into 3 slices so events span distinct life phases
     target_older = 3 if current_pair else 4
     if older_pool:
         slice_count = min(target_older, len(older_pool))
@@ -1003,7 +1203,19 @@ def build_past_testable_events(
         selected.append(current_pair)
 
     selected.sort(key=lambda pair: pair[1].start_date)
-    return [_describe_antardasha_event(chart, m, a, ref_today) for m, a in selected[:4]]
+    used_houses: set[int] = set()
+    descriptions: List[str] = []
+    for m, a in selected[:4]:
+        line, picked = _describe_antardasha_event(
+            chart,
+            m,
+            a,
+            ref_today,
+            recently_used_houses=used_houses,
+        )
+        used_houses.update(picked)
+        descriptions.append(line)
+    return descriptions
 
 
 def build_rich_chart_context(chart: KundaliChartData) -> dict:
@@ -1076,6 +1288,7 @@ def build_rich_chart_context(chart: KundaliChartData) -> dict:
                 "house": p.house,
                 "degree": p.degree_formatted,
                 "nakshatra": f"{p.nakshatra} (Pada {p.pada})",
+                "dignity": _planet_dignity_label(p.name, p.rashi_index),
                 "retrograde": p.retrograde,
                 "navamsa": p.navamsa_rashi_name,
             }

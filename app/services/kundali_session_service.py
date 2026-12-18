@@ -333,3 +333,29 @@ async def confirm_session(
 
     refreshed = await _get_owned_session(db, user_id, session.id)
     return _to_response(refreshed, refreshed.birth_profile)
+
+
+async def refresh_session_summary(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+) -> KundaliSessionResponse:
+    """Recompute chart and summary for a session's current birth date/time."""
+    session = await _get_owned_session(db, user_id, session_id)
+    profile = session.birth_profile
+    new_chart = kundali_service.calculate_kundali(
+        birth_date=session.current_birth_date,
+        birth_time=session.current_birth_time,
+        place_name=profile.place_name,
+        latitude=profile.latitude,
+        longitude=profile.longitude,
+        timezone_offset=profile.timezone_offset,
+        ayanamsa=profile.ayanamsa,
+    )
+    new_summary = await rectification_service.generate_kundali_summary(profile.name, new_chart)
+    session.chart_json = new_chart.model_dump(mode="json")
+    session.summary_json = new_summary.model_dump(mode="json")
+    await db.commit()
+
+    refreshed = await _get_owned_session(db, user_id, session.id)
+    return _to_response(refreshed, refreshed.birth_profile)
