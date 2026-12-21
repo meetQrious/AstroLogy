@@ -3,7 +3,11 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { fetchCurrentUser, getStoredToken, setStoredToken } from "./api/client";
 import { AuthPage } from "./components/AuthPage";
+import { CosmicLoader } from "./components/astro/CosmicLoader";
+import { Starfield } from "./components/astro/Starfield";
 import { DashboardPage } from "./components/DashboardPage";
+import { KundaliWorkspace } from "./components/KundaliWorkspace";
+import { Toaster } from "./components/ui/Toaster";
 import type { UserProfile } from "./types";
 
 export function App() {
@@ -38,31 +42,51 @@ export function App() {
     setUser(null);
   }
 
-  if (checkingAuth) {
-    return <div className="loading-screen">Loading AstroLogy...</div>;
-  }
-
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route
-          path="/login"
-          element={
-            user ? <Navigate to="/" replace /> : <AuthPage onAuthenticated={loadUser} />
-          }
-        />
-        <Route
-          path="/"
-          element={
-            user ? (
-              <DashboardPage user={user} onLogout={handleLogout} />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
+    <>
+      <Starfield />
+      <Toaster position="top-center" />
+      {checkingAuth ? (
+        <main className="flex min-h-screen items-center justify-center p-6">
+          <CosmicLoader compact label="Opening AstroLogy" />
+        </main>
+      ) : (
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/login"
+              element={
+                user ? <Navigate to="/profiles" replace /> : <AuthPage onAuthenticated={loadUser} />
+              }
+            />
+            <Route
+              path="/profiles"
+              element={
+                user ? (
+                  <DashboardPage user={user} onLogout={handleLogout} />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+            <Route
+              path="/kundli/:profileId"
+              element={
+                user ? (
+                  <KundaliWorkspace user={user} onLogout={handleLogout} />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+            <Route
+              path="/"
+              element={<Navigate to={user ? "/profiles" : "/login"} replace />}
+            />
+            <Route path="*" element={<Navigate to={user ? "/profiles" : "/login"} replace />} />
+          </Routes>
+        </BrowserRouter>
+      )}
+    </>
   );
 }

@@ -32,6 +32,18 @@ def test_past_events_are_age_aware_and_bounded_to_current_year() -> None:
     assert not summary.testable_past_events[0].startswith("2001–2006")
     assert any("Active now" in item and "2026" in item for item in summary.testable_past_events)
     assert "with Ketu*" not in " ".join(summary.testable_past_events)
+    joined = " ".join(summary.testable_past_events).lower()
+    for bad_phrase in (
+        "middle-school",
+        "growth spurt",
+        "board/entrance",
+        "campus placements",
+        "look for:",
+        "house ",
+        "budhaditya",
+        "retrograde",
+    ):
+        assert bad_phrase not in joined
 
 
 def test_same_rashi_different_lagna_produces_different_past_events() -> None:
@@ -133,15 +145,38 @@ def test_kanya_lagna_stellium_events_are_distinct_and_non_contradictory() -> Non
     # Must not repeat identical "school/board exams" text across different eras
     assert joined.count("board/entrance prep") <= 1
     assert joined.count("middle-school shift") <= 1
-    # Ketu in H4 must not falsely claim "domestic stability" or append "retrograde" for Ketu
+    # Must be written in plain human English (no raw House/sign/dignity/retrograde jargon)
     assert "domestic stability" not in joined
-    if "Venus/Ketu" in joined:
-        ketu_line = next(line for line in summary.testable_past_events if "Venus/Ketu" in line)
-        assert "retrograde" not in ketu_line
-    # Venus in Meena should be recognized as exalted
-    assert "exalted" in joined
-    # 2023-2026 Venus/Mercury (age ~23, H10 lord with H7 lord Jupiter, Venus exalted in H7)
+    assert "House " not in joined
+    assert "retrograde" not in joined
+    assert "exalted" not in joined
+    assert "Look for:" not in joined
+    # 2023-2026 Venus/Mercury (age ~23, H10 lord with H7 lord Jupiter, strong Venus in H7)
     merc_line = next(line for line in summary.testable_past_events if "Venus/Mercury" in line)
     assert "career" in merc_line or "job" in merc_line
     assert "relationship" in merc_line or "marriage" in merc_line
     assert "university/higher degree" not in merc_line
+
+
+def test_2004_kumbha_lagna_avoids_teen_shared_finances_and_budhaditya_spam() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2004, 10, 11),
+        birth_time=time(16, 45),
+        place_name="Kapadwanj, Gujarat, India",
+        latitude=23.02,
+        longitude=73.07,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    today = date(2026, 12, 21)
+    summary = rectification_service._build_builtin_summary("Meet", chart, today=today)
+    joined = "\n".join(summary.testable_past_events).lower()
+
+    assert len(summary.testable_past_events) == 4
+    assert "shared finances" not in joined
+    assert "opinions around elders" not in joined
+    # Moon/Venus (Yogakaraka 4th & 9th lord) should mention home/study/comfort or higher study
+    venus_line = next(
+        line for line in summary.testable_past_events if "Moon/Venus" in line
+    ).lower()
+    assert "home" in venus_line or "study" in venus_line or "travel" in venus_line
