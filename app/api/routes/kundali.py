@@ -9,9 +9,11 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.kundali import (
     KundaliChatRequest,
+    KundaliMatchMilestonesRequest,
     KundaliSessionCreate,
     KundaliSessionResponse,
     KundaliShiftRequest,
+    KundaliVerifyEventsRequest,
 )
 from app.services import kundali_session_service
 
@@ -108,3 +110,38 @@ async def refresh_session(
 ) -> KundaliSessionResponse:
     """Recompute chart and summary for an existing session."""
     return await kundali_session_service.refresh_session_summary(db, current_user.id, session_id)
+
+
+@router.post("/sessions/{session_id}/verify-events", response_model=KundaliSessionResponse)
+async def verify_past_events(
+    session_id: UUID,
+    payload: KundaliVerifyEventsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> KundaliSessionResponse:
+    """Verify individual past events with user notes, rectify time, and regenerate events."""
+    return await kundali_session_service.verify_events_and_rectify(
+        db,
+        current_user.id,
+        session_id,
+        payload.events,
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/match-milestones",
+    response_model=KundaliSessionResponse,
+)
+async def match_real_milestones(
+    session_id: UUID,
+    payload: KundaliMatchMilestonesRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> KundaliSessionResponse:
+    """Match user's real dated milestones against Dasha, Pratyantardasha, D9, and Gochar."""
+    return await kundali_session_service.match_milestones_and_rectify(
+        db,
+        current_user.id,
+        session_id,
+        payload.milestones,
+    )

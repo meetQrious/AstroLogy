@@ -1,7 +1,8 @@
 import re
 from datetime import date, time
 
-from app.services import kundali_service, rectification_service
+from app.schemas.kundali import PastEventFeedbackItem
+from app.services import kundali_service, rectification_service, vedic_analysis
 
 
 def _extract_years(items: list[str]) -> list[int]:
@@ -180,3 +181,133 @@ def test_2004_kumbha_lagna_avoids_teen_shared_finances_and_budhaditya_spam() -> 
         line for line in summary.testable_past_events if "Moon/Venus" in line
     ).lower()
     assert "home" in venus_line or "study" in venus_line or "travel" in venus_line
+
+
+async def test_progressive_rectification_starts_small_and_caps_at_one_hour() -> None:
+    # Lagna at 17°01' Virgo where nearest D1 Lagna change is far (>90 min away).
+    base_chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 5, 20),
+        birth_time=time(15, 32),
+        place_name="Ahmedabad, India",
+        latitude=23.0225,
+        longitude=72.5714,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+
+    # 1. Verify-events first shift must start small (<= 15 min) even with uncertainty=120.
+    events_decision = await rectification_service.analyze_past_events_feedback(
+        profile_name="Native",
+        chart=base_chart,
+        uncertainty_minutes=120,
+        total_shift_minutes=0,
+        tried_shifts=[],
+        events=[
+            PastEventFeedbackItem(
+                period="2023–2026",
+                title="Venus/Mercury Antardasha",
+                predicted_text="Career rise",
+                status="incorrect",
+                user_note="Married in 2025",
+            )
+        ],
+    )
+    assert 1 <= abs(events_decision.proposed_time_shift_minutes) <= 15
+
+    # 2. Repeated chat mismatches step through 10–15m -> 30m -> 45m -> max 60m cumulative.
+    total = 0
+    tried: list[int] = []
+    seen_offsets: list[int] = []
+    chart = base_chart
+    for _ in range(8):
+        decision = rectification_service._builtin_rectification_turn(
+            chart=chart,
+            uncertainty_minutes=120,
+            total_shift_minutes=total,
+            user_message="Not right, try another time.",
+            tried_shifts=tried,
+            profile_name="Native",
+        )
+        shift = decision.proposed_time_shift_minutes
+        assert shift != 0
+        tried.append(shift)
+        total += shift
+        seen_offsets.append(total)
+        assert abs(total) <= 60
+        chart = rectification_service._build_shifted_chart(chart, shift)
+
+    # First two offsets stay inside ±15m; next two stay in half-hour band (±16..30m); max <= ±60m.
+    assert all(1 <= abs(off) <= 15 for off in seen_offsets[:2])
+    assert all(16 <= abs(off) <= 30 for off in seen_offsets[2:4])
+    assert max(abs(off) for off in seen_offsets) <= 60
+
+    # 3. Auto-clamping keeps a large Gemini suggestion small on turn 1.
+    assert (
+        rectification_service._clamp_auto_shift(
+            -110, chart=base_chart, total_shift_minutes=0, already_tried_shifts=[]
+        )
+        == -15
+    )
+
+
+def test_builtin_past_events_use_feedback_notes_and_d9_shifts_on_same_d1() -> None:
+    # Kanya Lagna 15:32 vs 15:47 shares the same North Indian D1 Rashi (Virgo) but changes D9.
+    chart_base = kundali_service.calculate_kundali(
+        birth_date=date(2001, 5, 20),
+        birth_time=time(15, 32),
+        place_name="Ahmedabad, India",
+        latitude=23.0225,
+        longitude=72.5714,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    chart_plus15 = rectification_service._build_shifted_chart(chart_base, 15)
+    assert chart_base.lagna.rashi_name == chart_plus15.lagna.rashi_name
+    assert chart_base.lagna.navamsa_rashi_name != chart_plus15.lagna.navamsa_rashi_name
+
+    today = date(2026, 12, 21)
+    events_base = rectification_service._build_builtin_summary(
+        "Native", chart_base, today=today
+    ).testable_past_events
+    events_plus15 = rectification_service._build_builtin_summary(
+        "Native", chart_plus15, today=today
+    ).testable_past_events
+    # D9 change on same D1 Lagna should produce differentiated Past Events nuances/windows.
+    assert events_base != events_plus15
+
+    # Built-in summary also adapts to verified user feedback notes when Gemini isn't used.
+    summary_with_notes = rectification_service._build_builtin_summary(
+        "Native",
+        chart_base,
+        today=today,
+        feedback_notes=["2023–2026: Incorrect — Note: Married in May 2025"],
+    )
+    joined_notes = "\n".join(summary_with_notes.testable_past_events).lower()
+    assert "marriage" in joined_notes or "partnership" in joined_notes
+    assert "based on your note" in joined_notes or "your note" in joined_notes
+
+
+def test_age_calibrated_major_periods_avoid_short_noise_and_teen_marriage() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2002, 12, 10),
+        birth_time=time(10, 45),
+        place_name="Ahmedabad, India",
+        latitude=23.0225,
+        longitude=72.5714,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    today = date(2026, 12, 21)
+    events = vedic_analysis.build_past_testable_events(chart, today=today)
+    joined = "\n".join(events).lower()
+
+    assert 3 <= len(events) <= 4
+    # Must avoid teen cross-background partnership predictions and short <= 4 month windows
+    assert "cross-background partnership" not in joined
+    assert "jun–oct" not in joined
+    # Gochar & Pratyantardasha helpers return valid astronomical data
+    gochar = vedic_analysis.compute_gochar_activations(chart, today)
+    assert 1 <= gochar.jupiter_house <= 12
+    assert 1 <= gochar.saturn_house <= 12
+    stack = vedic_analysis.find_dasha_stack(chart, today)
+    assert stack is not None

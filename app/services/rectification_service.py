@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -10,8 +11,24 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.schemas.kundali import KundaliChartData, KundaliSummary
-from app.services import vedic_analysis
+from app.schemas.kundali import (
+    KundaliChartData,
+    KundaliSummary,
+    PastEventFeedbackItem,
+    RealMilestoneItem,
+)
+from app.services import kundali_service, vedic_analysis
+
+logger = logging.getLogger(__name__)
+
+_MAX_AUTO_SHIFT_MINUTES = 60
+_PROGRESSIVE_OFFSET_TIERS: tuple[tuple[int, int, tuple[int, ...]], ...] = (
+    # Progressive search radius from recorded birth time: 10–15m -> 30m -> 45m -> max 60m.
+    (1, 15, (15, 10)),
+    (16, 30, (30,)),
+    (31, 45, (45,)),
+    (46, 60, (60,)),
+)
 
 _RASHI_TRAITS: Dict[int, str] = {
     0: "action-oriented, pioneering, and quick to initiate new paths",
@@ -98,6 +115,8 @@ def _build_builtin_summary(
     profile_name: str,
     chart: KundaliChartData,
     today: Optional[date] = None,
+    feedback_notes: Optional[Sequence[str]] = None,
+    fallback_reason: Optional[str] = None,
 ) -> KundaliSummary:
     lagna_trait = _RASHI_TRAITS.get(chart.lagna.rashi_index, "balanced and observant")
     moon = next((p for p in chart.planets if p.name == "Moon"), chart.lagna)
@@ -130,7 +149,9 @@ def _build_builtin_summary(
         else "7th house partnership axis"
     )
 
-    testable_events = vedic_analysis.build_past_testable_events(chart, today=today)
+    testable_events = vedic_analysis.build_past_testable_events(
+        chart, today=today, feedback_notes=feedback_notes
+    )
 
     strengths = [
         f"Lagna in {chart.lagna.rashi_name} at {chart.lagna.degree_formatted} "
@@ -167,6 +188,7 @@ def _build_builtin_summary(
         testable_past_events=testable_events[:4],
         rectification_note=rect_note,
         generated_by="builtin",
+        fallback_reason=fallback_reason,
     )
 
 
@@ -190,16 +212,25 @@ def _call_gemini_json(prompt: str, schema_model: type[BaseModel]) -> Optional[st
 async def generate_kundali_summary(
     profile_name: str,
     chart: KundaliChartData,
+    feedback_notes: Optional[Sequence[str]] = None,
 ) -> KundaliSummary:
     """Generate a Kundali summary using Gemini if configured, else deterministic fallback."""
     settings = get_settings()
     today = date.today()
     if settings.gemini_api_key:
+        feedback_block = ""
+        if feedback_notes:
+            feedback_block = (
+                "\nVerified user feedback from previous chart iteration:\n"
+                + "\n".join(f"- {note}" for note in feedback_notes)
+                + "\nUse this context when explaining how the recalculated chart aligns.\n"
+            )
         prompt = (
             "You are an expert Vedic (Jyotish) astrologer helping a user verify their Kundali.\n"
             f"Native name: {profile_name}\n"
             f"Current date: {today.isoformat()} (current year: {today.year})\n"
-            f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n\n"
+            f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n"
+            f"{feedback_block}\n"
             "Write a clear, grounded summary in simple, everyday English (avoid heavy Sanskrit "
             "jargon without explaining what it means in real life) so the user can fact-check:\n"
             "- headline: short title with Lagna and Moon Rashi\n"
@@ -213,23 +244,49 @@ async def generate_kundali_summary(
             "Write the description in 100% easy, everyday human English (NO astrological jargon "
             "like 'House 9', 'Vrishabha', 'retrograde', 'exalted', 'Budhaditya', or 'Look for:'), "
             "and NEVER write generic milestones ('went to school', 'board exams', 'growth spurt'). "
-            "Translate THIS chart's unique conjunctions, dignities, and house-lordship links "
-            "into specific real-life turning points\n"
+            "Translate THIS chart's North Indian D1 house-lordship links, conjunctions, "
+            "aspects (aspected_by), planet Nakshatras, and D9 Navamsa placements into specific "
+            "real-life turning points matching natural age stages (schooling 9–14, stream/exams "
+            "15–17, college/early independence 18–21, career/relationships 22+), and prefer "
+            "periods >= 6 months long.\n"
             "- rectification_note: mention how close the Lagna/Navamsa degree is to a boundary."
         )
+        fallback_reason: Optional[str] = None
         try:
             raw = await asyncio.to_thread(_call_gemini_json, prompt, _GeminiSummaryPayload)
             if raw:
                 parsed = _GeminiSummaryPayload.model_validate_json(raw)
-                data = parsed.model_dump()
-                data["testable_past_events"] = _sanitize_past_events(
-                    data["testable_past_events"], chart, today=today
+                return KundaliSummary(
+                    headline=parsed.headline,
+                    core_personality=parsed.core_personality,
+                    strengths_and_themes=parsed.strengths_and_themes,
+                    testable_past_events=_sanitize_past_events(
+                        parsed.testable_past_events, chart, today=today
+                    ),
+                    rectification_note=parsed.rectification_note,
+                    generated_by="gemini",
                 )
-                return KundaliSummary(**data, generated_by="gemini")
-        except Exception:
-            pass
+            fallback_reason = (
+                "Gemini returned an empty response; showing Built-in Engine summary."
+            )
+        except Exception as exc:
+            logger.warning("Gemini summary generation failed (%s): %s", type(exc).__name__, exc)
+            fallback_reason = (
+                f"Gemini API call failed ({type(exc).__name__}) — check GEMINI_API_KEY / quota "
+                "or restart server; showing Built-in Engine."
+            )
 
-    return _build_builtin_summary(profile_name, chart, today=today)
+        return _build_builtin_summary(
+            profile_name,
+            chart,
+            today=today,
+            feedback_notes=feedback_notes,
+            fallback_reason=fallback_reason,
+        )
+
+    return _build_builtin_summary(
+        profile_name, chart, today=today, feedback_notes=feedback_notes
+    )
 
 
 def _parse_explicit_shift(message: str) -> Optional[int]:
@@ -247,34 +304,151 @@ def _parse_explicit_shift(message: str) -> Optional[int]:
     return max(-360, min(360, minutes))
 
 
-def _pick_candidate_shift(
+def _side_visited(
+    visited: set[int],
+    min_abs: int,
+    max_abs: int,
+    sign: int,
+) -> bool:
+    if sign < 0:
+        return any(-max_abs <= off <= -min_abs for off in visited)
+    return any(min_abs <= off <= max_abs for off in visited)
+
+
+def _progressive_candidate_shifts(
+    chart: KundaliChartData,
+    total_shift_minutes: int,
+    already_tried_shifts: Sequence[int],
+    prefer_lagna_change: bool = False,
+) -> List[int]:
+    """Return unvisited relative shifts from the earliest progressive offset tier (<= 60m)."""
+    visited = _visited_cumulative_offsets(already_tried_shifts)
+    visited.add(total_shift_minutes)
+
+    last_step = already_tried_shifts[-1] if already_tried_shifts else 0
+    if total_shift_minutes != 0:
+        first_sign = 1 if total_shift_minutes > 0 else -1
+    else:
+        first_sign = 1 if last_step < 0 else -1
+
+    for min_abs, max_abs, magnitudes in _PROGRESSIVE_OFFSET_TIERS:
+        tier_candidates: List[int] = []
+        lagna_first: List[int] = []
+        other_transitions: List[int] = []
+
+        for t in sorted(chart.nearby_transitions, key=lambda item: abs(item.shift_minutes)):
+            if t.shift_minutes == 0:
+                continue
+            changes_d1 = t.rashi_name != chart.lagna.rashi_name
+            changes_d9 = t.navamsa_rashi_name != chart.lagna.navamsa_rashi_name
+            if not changes_d1 and not changes_d9:
+                continue
+            target = total_shift_minutes + t.shift_minutes
+            if target == 0 or not (min_abs <= abs(target) <= max_abs) or target in visited:
+                continue
+            sign = 1 if target > 0 else -1
+            if _side_visited(visited, min_abs, max_abs, sign):
+                continue
+            if prefer_lagna_change and changes_d1:
+                if t.shift_minutes not in lagna_first:
+                    lagna_first.append(t.shift_minutes)
+            elif t.shift_minutes not in other_transitions:
+                other_transitions.append(t.shift_minutes)
+
+        tier_candidates.extend(lagna_first)
+        tier_candidates.extend(other_transitions)
+
+        for sign in (first_sign, -first_sign):
+            if _side_visited(visited, min_abs, max_abs, sign):
+                continue
+            for mag in magnitudes:
+                target = sign * mag
+                rel = target - total_shift_minutes
+                if rel != 0 and target not in visited and rel not in tier_candidates:
+                    tier_candidates.append(rel)
+
+        if tier_candidates:
+            return tier_candidates
+
+    # If all progressive tiers within ±60m are visited, probe remaining 5-min slots inside ±60m.
+    fallback_candidates: List[int] = []
+    for mag in range(5, _MAX_AUTO_SHIFT_MINUTES + 1, 5):
+        for sign in (first_sign, -first_sign):
+            target = sign * mag
+            rel = target - total_shift_minutes
+            if rel != 0 and target not in visited and rel not in fallback_candidates:
+                fallback_candidates.append(rel)
+    fallback_candidates.sort(key=lambda s: abs(s))
+    return fallback_candidates
+
+
+def _clamp_auto_shift(
+    proposed_shift: int,
+    chart: KundaliChartData,
+    total_shift_minutes: int,
+    already_tried_shifts: Sequence[int],
+) -> int:
+    """Keep automatic LLM shifts progressive (10–15m -> 30m -> max 60m cumulative)."""
+    if proposed_shift == 0:
+        return 0
+    candidates = _progressive_candidate_shifts(chart, total_shift_minutes, already_tried_shifts)
+    if not candidates:
+        return 0
+
+    tier_radius = min(
+        _MAX_AUTO_SHIFT_MINUTES,
+        max(abs(total_shift_minutes + cand) for cand in candidates),
+    )
+    visited = _visited_cumulative_offsets(already_tried_shifts)
+    proposed_target = total_shift_minutes + proposed_shift
+    if (
+        proposed_target != 0
+        and abs(proposed_target) <= tier_radius
+        and proposed_target not in visited
+    ):
+        return proposed_shift
+
+    same_sign = [c for c in candidates if (c > 0) == (proposed_shift > 0)]
+    return same_sign[0] if same_sign else candidates[0]
+
+
+def _pick_candidate_shift_and_chart(
     chart: KundaliChartData,
     uncertainty_minutes: int,
+    total_shift_minutes: int,
     already_tried_shifts: Sequence[int],
     prefer_lagna_change: bool,
-) -> int:
-    limit = max(uncertainty_minutes, 60)
-    candidates = [
-        t for t in chart.nearby_transitions
-        if abs(t.shift_minutes) <= limit and t.shift_minutes != 0
-    ]
-    if prefer_lagna_change:
-        lagna_changes = [
-            t for t in candidates if t.rashi_name != chart.lagna.rashi_name
-        ]
-        if lagna_changes:
-            candidates = lagna_changes
+    topics: Sequence[str] = (),
+    years: Sequence[int] = (),
+) -> tuple[int, Optional[KundaliChartData]]:
+    del uncertainty_minutes  # Auto-rectification progresses 10–15m -> 30m -> max 60m.
+    ordered_shifts = _progressive_candidate_shifts(
+        chart,
+        total_shift_minutes=total_shift_minutes,
+        already_tried_shifts=already_tried_shifts,
+        prefer_lagna_change=prefer_lagna_change,
+    )
 
-    candidates.sort(key=lambda t: abs(t.shift_minutes))
-    for cand in candidates:
-        if cand.shift_minutes not in already_tried_shifts:
-            return cand.shift_minutes
+    if not ordered_shifts:
+        return 0, None
 
-    if candidates:
-        return candidates[0].shift_minutes
+    if topics and years:
+        target_topic = topics[0]
+        target_year = years[0]
+        best_shift = ordered_shifts[0]
+        best_chart: Optional[KundaliChartData] = None
+        best_score = -1
+        for cand_shift in ordered_shifts[:10]:
+            cand_chart = _build_shifted_chart(chart, cand_shift)
+            score = _score_chart_for_event(cand_chart, target_topic, target_year)
+            if score > best_score:
+                best_score = score
+                best_shift = cand_shift
+                best_chart = cand_chart
+        return best_shift, best_chart
 
-    default_step = -15 if -15 not in already_tried_shifts else 15
-    return default_step
+    chosen = ordered_shifts[0]
+    return chosen, _build_shifted_chart(chart, chosen)
 
 
 def _builtin_rectification_turn(
@@ -313,6 +487,14 @@ def _builtin_rectification_turn(
         "is different",
         "was different",
         "quite different",
+        "not showing",
+        "didn't show",
+        "did not show",
+        "doesn't show",
+        "already done",
+        "already married",
+        "already happened",
+        "got married",
     )
     partial_markers = ("half", "partial", "somewhat", "partly", "some right")
     positive_markers = (
@@ -386,26 +568,10 @@ def _builtin_rectification_turn(
             if planet_or_house:
                 sections.append(planet_or_house)
             else:
-                active_maha = next((m for m in chart.mahadashas if m.is_current), None)
-                active_antar = (
-                    next((a for a in active_maha.antardashas if a.is_current), None)
-                    if active_maha
-                    else None
-                )
-                dasha_line = (
-                    f"Active period: {active_maha.lord} Mahadasha"
-                    + (f" / {active_antar.lord} Antardasha" if active_antar else "")
-                    if active_maha
-                    else "Current Dasha active"
-                )
                 sections.append(
-                    f"Chart Overview for {profile_name} ({chart.lagna.rashi_name} Lagna, "
-                    f"Navamsa {chart.lagna.navamsa_rashi_name})\n"
-                    f"• {dasha_line}.\n"
-                    "• I didn't recognize a specific topic in that question. Ask about: "
-                    "birth details (date, time, Rashi, Lagna), profession, marriage & timing, "
-                    "kids/children, education, money/property, health, relocation, siblings, "
-                    "current Dasha, any planet/house, or a year (e.g. 'How is 2027?')."
+                    vedic_analysis.answer_any_kundali_question(
+                        chart, user_message, profile_name=profile_name
+                    )
                 )
 
         verify_prompts = [
@@ -461,11 +627,14 @@ def _builtin_rectification_turn(
             if q not in questions and len(questions) < 3:
                 questions.append(q)
 
-    shift = _pick_candidate_shift(
+    shift, new_chart = _pick_candidate_shift_and_chart(
         chart,
         uncertainty_minutes=uncertainty_minutes,
+        total_shift_minutes=total_shift_minutes,
         already_tried_shifts=tried_shifts,
         prefer_lagna_change=is_negative,
+        topics=topics,
+        years=years,
     )
     mode_label = (
         "since the summary didn't match your past events"
@@ -475,19 +644,29 @@ def _builtin_rectification_turn(
         else "based on your feedback"
     )
 
+    direction_label = "earlier" if shift < 0 else "later"
     topic_note = ""
-    if topics:
+    if topics and new_chart is not None:
         topic_note = (
-            "\n\nBefore shifting, note that in your current chart:\n"
-            + vedic_analysis.analyze_topic_from_chart(chart, topics[0])
+            f"\n\nUpdated {topics[0].title()} View ({new_chart.lagna.rashi_name} Lagna, "
+            f"D9 {new_chart.lagna.navamsa_rashi_name}):\n"
+            + vedic_analysis.analyze_topic_from_chart(
+                new_chart,
+                topics[0],
+                include_timing_windows=True,
+                profile_name=profile_name,
+            )
         )
 
     return RectificationDecision(
         assistant_reply=(
-            f"Thanks for sharing that—{mode_label}, I tested a {shift:+d} minute adjustment "
-            f"(total offset {total_shift_minutes + shift:+d} min) to move toward the next "
-            f"Lagna/Navamsa boundary and updated your Kundali & summary.{topic_note}\n\n"
-            f"To narrow down the exact birth time, please answer any of these:\n"
+            f"Thanks for sharing that—{mode_label}, I adjusted the birth time {abs(shift)} minutes "
+            f"{direction_label} ({shift:+d} min; total offset {total_shift_minutes + shift:+d} "
+            f"min) to {new_chart.calculated_time.strftime('%H:%M') if new_chart else 'updated'} "
+            f"({new_chart.lagna.rashi_name if new_chart else ''} Lagna, "
+            f"D9 {new_chart.lagna.navamsa_rashi_name if new_chart else ''}) and updated your "
+            f"Kundali & summary.{topic_note}\n\n"
+            f"To narrow down the exact birth time, please verify:\n"
             + "\n".join(f"{idx}. {q}" for idx, q in enumerate(questions, start=1))
         ),
         proposed_time_shift_minutes=shift,
@@ -525,8 +704,9 @@ async def analyze_rectification_turn(
             "the supporting houses/planets, and never dump raw degree/Navamsa telemetry without "
             "explaining what it means.\n"
             "1. If the user asks about a specific topic—profession (10th house), marriage (7th & "
-            "D9: explicitly specify Love vs Arranged vs Semi-Arranged indicators from 5th/7th/9th/"
-            "11th/Venus/Rahu/Jupiter links AND likely marriage year windows), education (4th/5th/"
+            "D9: explicitly give ONE direct verdict — either Love Marriage or Arranged Marriage — "
+            "NEVER say 'Semi-Arranged' or 'Love-cum-Arranged', based on 5th/7th/9th/11th/Venus/"
+            "Rahu/Jupiter links AND likely marriage year windows), education (4th/5th/"
             "9th & Mercury/Jupiter: explicitly specify likely academic stream/fields like "
             "Engineering/IT, Medical, Commerce/Finance, Law/Management, or Arts/Design plus study "
             "years), finance, relocation, or siblings—OR asks about a specific year, answer "
@@ -534,9 +714,10 @@ async def analyze_rectification_turn(
             "vimshottari_dashas_and_antardashas. Keep proposed_time_shift_minutes = 0 unless they "
             "say it doesn't match or ask to shift.\n"
             "2. If the user says the summary/events are wrong or half right, acknowledge what "
-            "didn't fit, ask 2-3 sharp factual past-event questions, and if nearby transitions or "
-            "clues warrant testing a different Lagna/Navamsa, set proposed_time_shift_minutes "
-            "(integer, e.g. -20 or +15). If you need answers first, set it to 0.\n"
+            "didn't fit, ask 2-3 sharp factual past-event questions, and when shifting time, "
+            "ALWAYS start small: propose ±10 to ±15 minutes first, then ±30 minutes if earlier "
+            "attempts failed, and NEVER exceed ±60 minutes total offset from the original recorded "
+            "birth time. If you need answers first, set proposed_time_shift_minutes = 0.\n"
             "3. If the user explicitly requests a shift, honor proposed_time_shift_minutes.\n"
             "4. If the user confirms they are satisfied and the chart matches, set "
             "ready_to_confirm = true and proposed_time_shift_minutes = 0.\n"
@@ -547,15 +728,23 @@ async def analyze_rectification_turn(
             raw = await asyncio.to_thread(_call_gemini_json, prompt, _GeminiRectificationPayload)
             if raw:
                 parsed = _GeminiRectificationPayload.model_validate_json(raw)
+                shift = parsed.proposed_time_shift_minutes
+                if shift != 0 and _parse_explicit_shift(user_message) is None:
+                    shift = _clamp_auto_shift(
+                        shift,
+                        chart=chart,
+                        total_shift_minutes=total_shift_minutes,
+                        already_tried_shifts=tried_shifts,
+                    )
                 return RectificationDecision(
                     assistant_reply=parsed.assistant_reply,
-                    proposed_time_shift_minutes=parsed.proposed_time_shift_minutes,
+                    proposed_time_shift_minutes=shift,
                     follow_up_questions=parsed.follow_up_questions,
                     ready_to_confirm=parsed.ready_to_confirm,
                     used_gemini=True,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Gemini chat turn failed (%s): %s", type(exc).__name__, exc)
 
     return _builtin_rectification_turn(
         chart=chart,
@@ -565,3 +754,391 @@ async def analyze_rectification_turn(
         tried_shifts=tried_shifts,
         profile_name=profile_name,
     )
+
+
+def _visited_cumulative_offsets(tried_shifts: Sequence[int]) -> set[int]:
+    visited = {0}
+    cursor = 0
+    for s in tried_shifts:
+        cursor += s
+        visited.add(cursor)
+    return visited
+
+
+def _score_chart_for_event(
+    chart: KundaliChartData,
+    topic: str,
+    year: int,
+) -> int:
+    cfg = vedic_analysis._TOPIC_CONFIGS.get(topic)
+    if cfg is None:
+        return 0
+    year_start = date(year, 1, 1)
+    year_end = date(year, 12, 31)
+    best = 0
+    for m in chart.mahadashas:
+        if m.start_date <= year_end and m.end_date >= year_start:
+            m_score = vedic_analysis._score_lord_for_topic(chart, m.lord, cfg)
+            m_pos = vedic_analysis._find_planet(chart, m.lord)
+            m_d9_h = vedic_analysis._planet_d9_house(chart, m_pos)
+            for a in m.antardashas:
+                if a.start_date <= year_end and a.end_date >= year_start:
+                    a_score = vedic_analysis._score_lord_for_topic(chart, a.lord, cfg)
+                    a_pos = vedic_analysis._find_planet(chart, a.lord)
+                    a_d9_h = vedic_analysis._planet_d9_house(chart, a_pos)
+                    d9_bonus = 0
+                    if a_d9_h == cfg.primary_house or m_d9_h == cfg.primary_house:
+                        d9_bonus += 2
+                    elif a_d9_h in cfg.secondary_houses or a_d9_h == 1:
+                        d9_bonus += 1
+                    best = max(best, m_score + a_score + d9_bonus)
+    windows = vedic_analysis.find_topic_timing_windows(
+        chart, topic, max_windows=5, lookback_years=6
+    )
+    if any(str(year) in w for w in windows):
+        best += 3
+    return best
+
+
+def _build_shifted_chart(chart: KundaliChartData, shift_minutes: int) -> KundaliChartData:
+    new_date, new_time = kundali_service.apply_time_shift(
+        chart.calculated_date,
+        chart.calculated_time,
+        shift_minutes,
+    )
+    return kundali_service.calculate_kundali(
+        birth_date=new_date,
+        birth_time=new_time,
+        place_name=chart.place_name,
+        latitude=chart.latitude,
+        longitude=chart.longitude,
+        timezone_offset=chart.timezone_offset,
+        ayanamsa=chart.ayanamsa,
+    )
+
+
+def _extract_period_years(period_text: str) -> List[int]:
+    years = vedic_analysis.extract_years(period_text)
+    if len(years) >= 2:
+        start_y, end_y = min(years[0], years[1]), max(years[0], years[1])
+        return [start_y, (start_y + end_y) // 2, end_y]
+    return years
+
+
+def _score_chart_against_feedback(
+    cand_chart: KundaliChartData,
+    base_chart: KundaliChartData,
+    events: Sequence[PastEventFeedbackItem],
+) -> int:
+    """Score how well a candidate shifted chart fits verified correct & corrected events."""
+    score = 0
+    lagna_changed = cand_chart.lagna.rashi_name != base_chart.lagna.rashi_name
+    d9_changed = cand_chart.lagna.navamsa_rashi_name != base_chart.lagna.navamsa_rashi_name
+    has_confirmed = any(ev.status == "correct" for ev in events)
+
+    for ev in events:
+        years = _extract_period_years(f"{ev.period} {ev.user_note or ''}")
+        note_topics = vedic_analysis.detect_topics(ev.user_note or "")
+        pred_topics = vedic_analysis.detect_topics(ev.predicted_text)
+
+        if ev.status == "correct":
+            target_topics = note_topics or pred_topics
+            if years and target_topics:
+                score += _score_chart_for_event(cand_chart, target_topics[0], years[0])
+            elif not lagna_changed:
+                score += 2
+        else:
+            weight = 2 if ev.status == "incorrect" else 1
+            if note_topics and years:
+                score += _score_chart_for_event(cand_chart, note_topics[0], years[0]) * weight
+            elif note_topics:
+                cfg = vedic_analysis._TOPIC_CONFIGS.get(note_topics[0])
+                if cfg:
+                    h_info = vedic_analysis._find_house(cand_chart.houses, cfg.primary_house)
+                    score += (2 + len(h_info.planets)) * weight
+            if d9_changed and not lagna_changed:
+                score += (2 if has_confirmed else 1) * weight
+            elif lagna_changed and not has_confirmed:
+                score += 2 * weight
+            elif d9_changed:
+                score += 1 * weight
+
+    return score
+
+
+async def analyze_past_events_feedback(
+    profile_name: str,
+    chart: KundaliChartData,
+    uncertainty_minutes: int,
+    total_shift_minutes: int,
+    tried_shifts: Sequence[int],
+    events: Sequence[PastEventFeedbackItem],
+) -> RectificationDecision:
+    """Evaluate per-event user ratings & notes and pick the best rectified birth time."""
+    needs_change = [ev for ev in events if ev.status in ("incorrect", "partial")]
+    if not needs_change:
+        return RectificationDecision(
+            assistant_reply=(
+                f"Wonderful — every verified past event aligns with {profile_name}'s current "
+                f"chart ({chart.lagna.rashi_name} Lagna, D9 {chart.lagna.navamsa_rashi_name} at "
+                f"{chart.calculated_time.strftime('%H:%M')}). Click 'Confirm & Save Time' "
+                "whenever you're ready to lock this in."
+            ),
+            proposed_time_shift_minutes=0,
+            follow_up_questions=[],
+            ready_to_confirm=True,
+            used_gemini=False,
+        )
+
+    del uncertainty_minutes  # Auto-rectification progresses 10–15m -> 30m -> max 60m.
+    candidates = _progressive_candidate_shifts(
+        chart,
+        total_shift_minutes=total_shift_minutes,
+        already_tried_shifts=tried_shifts,
+        prefer_lagna_change=False,
+    )
+    if not candidates:
+        candidates = [-15 if total_shift_minutes >= 0 else 15]
+
+    best_shift = candidates[0]
+    best_chart = _build_shifted_chart(chart, best_shift)
+    best_score = _score_chart_against_feedback(best_chart, chart, events)
+
+    for cand_shift in candidates[1:12]:
+        cand_chart = _build_shifted_chart(chart, cand_shift)
+        sc = _score_chart_against_feedback(cand_chart, chart, events)
+        if sc > best_score or (sc == best_score and abs(cand_shift) < abs(best_shift)):
+            best_score = sc
+            best_shift = cand_shift
+            best_chart = cand_chart
+
+    direction = "earlier" if best_shift < 0 else "later"
+    kept_count = sum(1 for ev in events if ev.status == "correct")
+    note_hints = [
+        f"{ev.period}: {ev.user_note.strip()}"
+        for ev in needs_change
+        if ev.user_note and ev.user_note.strip()
+    ]
+    hint_summary = (
+        " Taking into account your notes (" + "; ".join(note_hints[:3]) + "),"
+        if note_hints
+        else ""
+    )
+
+    reply = (
+        f"Based on your past-event feedback ({kept_count} matched, {len(needs_change)} "
+        f"adjusted),{hint_summary} I shifted the birth time {abs(best_shift)} minutes "
+        f"{direction} ({best_shift:+d} min; total offset {total_shift_minutes + best_shift:+d} "
+        f"min) to {best_chart.calculated_time.strftime('%H:%M')} "
+        f"({best_chart.lagna.rashi_name} Lagna, D9 {best_chart.lagna.navamsa_rashi_name}) "
+        f"and regenerated the Past Events to Verify.\n\n"
+        "Please check the updated Past Events cards—let me know which ones match now!"
+    )
+
+    settings = get_settings()
+    if settings.gemini_api_key:
+        feedback_lines = [
+            f"- {ev.period} [{ev.status.upper()}]: {ev.predicted_text}"
+            + (f" | User actual life note: {ev.user_note}" if ev.user_note else "")
+            for ev in events
+        ]
+        prompt = (
+            "You are an expert Vedic astrologer explaining a birth-time rectification update.\n"
+            f"Native: {profile_name}\n"
+            f"Previous Lagna: {chart.lagna.rashi_name} "
+            f"({chart.calculated_time.strftime('%H:%M')})\n"
+            f"New Rectified Lagna: {best_chart.lagna.rashi_name}, D9 "
+            f"{best_chart.lagna.navamsa_rashi_name} "
+            f"({best_chart.calculated_time.strftime('%H:%M')}, shift {best_shift:+d} min)\n"
+            "User's per-event verification:\n"
+            + "\n".join(feedback_lines)
+            + "\n\nNew Kundali context:\n"
+            + json.dumps(_chart_context_dict(best_chart), indent=2)
+            + "\n\nExplain clearly in plain everyday English (no '**' or '#' markdown) why "
+            f"shifting {best_shift:+d} min fits their corrections better, and invite them to "
+            "verify the regenerated Past Events. Keep proposed_time_shift_minutes = "
+            f"{best_shift}."
+        )
+        try:
+            raw = await asyncio.to_thread(_call_gemini_json, prompt, _GeminiRectificationPayload)
+            if raw:
+                parsed = _GeminiRectificationPayload.model_validate_json(raw)
+                return RectificationDecision(
+                    assistant_reply=parsed.assistant_reply,
+                    proposed_time_shift_minutes=best_shift,
+                    follow_up_questions=parsed.follow_up_questions or [
+                        "Yes, the new past events match now",
+                        "Still partially off — test another time",
+                    ],
+                    ready_to_confirm=False,
+                    used_gemini=True,
+                )
+        except Exception as exc:
+            logger.warning("Gemini verify-events failed (%s): %s", type(exc).__name__, exc)
+
+    return RectificationDecision(
+        assistant_reply=reply,
+        proposed_time_shift_minutes=best_shift,
+        follow_up_questions=[
+            "Yes, the new past events match now",
+            "Still partially off — test another time",
+        ],
+        ready_to_confirm=False,
+        used_gemini=False,
+    )
+
+
+def _parse_milestone_date(raw: str) -> date:
+    """Parse 'YYYY', 'YYYY-MM', or 'YYYY-MM-DD' cleanly into a representative date."""
+    cleaned = raw.strip()
+    full_match = re.search(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", cleaned)
+    if full_match:
+        yr, mo, dy = int(full_match.group(1)), int(full_match.group(2)), int(full_match.group(3))
+        return date(yr, max(1, min(12, mo)), max(1, min(28, dy)))
+    ym_match = re.search(r"\b(\d{4})-(\d{1,2})\b", cleaned)
+    if ym_match:
+        return date(int(ym_match.group(1)), max(1, min(12, int(ym_match.group(2)))), 15)
+    yr_match = re.search(r"\b((?:19|20|21)\d{2})\b", cleaned)
+    if yr_match:
+        return date(int(yr_match.group(1)), 7, 1)
+    return date.today()
+
+
+def _score_milestone_on_chart(
+    cand_chart: KundaliChartData,
+    target_date: date,
+    topic: str,
+) -> tuple[int, str]:
+    """Score Dasha+Pratyantardasha+D9+Gochar Double Transit support for one real milestone."""
+    resolved_topic = topic if topic != "general" else "profession"
+    cfg = vedic_analysis._TOPIC_CONFIGS.get(resolved_topic)
+    stack = vedic_analysis.find_dasha_stack(cand_chart, target_date)
+    gochar = vedic_analysis.compute_gochar_activations(cand_chart, target_date)
+    dt_houses = gochar.double_transit
+    jup_active = gochar.jupiter_active
+    sat_active = gochar.saturn_active
+
+    score = 0
+    reasons: List[str] = []
+    if stack is not None:
+        maha, antar, praty = stack
+        if cfg is not None:
+            m_s = vedic_analysis._score_lord_for_topic(cand_chart, maha.lord, cfg)
+            a_s = vedic_analysis._score_lord_for_topic(cand_chart, antar.lord, cfg)
+            p_s = vedic_analysis._score_lord_for_topic(cand_chart, praty, cfg)
+            score += m_s + a_s + p_s
+            for lord in (maha.lord, antar.lord, praty):
+                pos = vedic_analysis._find_planet(cand_chart, lord)
+                d9_h = vedic_analysis._planet_d9_house(cand_chart, pos)
+                if d9_h == cfg.primary_house:
+                    score += 2
+                elif d9_h in cfg.secondary_houses or d9_h == 1:
+                    score += 1
+        reasons.append(f"Dasha: {maha.lord}/{antar.lord}/{praty}")
+    else:
+        reasons.append("Dasha window outside natal range")
+
+    if cfg is not None:
+        if cfg.primary_house in dt_houses:
+            score += 4
+            reasons.append(
+                f"Jupiter+Saturn Double Transit activated your {cfg.label.lower()} house"
+            )
+        elif any(h in dt_houses for h in cfg.secondary_houses):
+            score += 2
+            reasons.append(f"Double Transit activated supporting {cfg.label.lower()} houses")
+        elif cfg.primary_house in jup_active or cfg.primary_house in sat_active:
+            score += 1
+            reasons.append(
+                f"Jupiter (H{gochar.jupiter_house}) / Saturn (H{gochar.saturn_house}) transit"
+            )
+
+    summary_line = " · ".join(reasons) if reasons else f"Gochar H{gochar.jupiter_house}"
+    return score, summary_line
+
+
+def analyze_real_milestones(
+    profile_name: str,
+    chart: KundaliChartData,
+    total_shift_minutes: int,
+    tried_shifts: Sequence[int],
+    milestones: Sequence[RealMilestoneItem],
+) -> tuple[RectificationDecision, List[str]]:
+    """Anchor rectification & Past Events against concrete real-life dated milestones."""
+    progressive = _progressive_candidate_shifts(
+        chart,
+        total_shift_minutes=total_shift_minutes,
+        already_tried_shifts=tried_shifts,
+        prefer_lagna_change=False,
+    )
+    cand_shifts = [0, *progressive[:8]]
+
+    parsed_milestones: List[tuple[RealMilestoneItem, date, str]] = []
+    feedback_notes: List[str] = []
+    for item in milestones:
+        m_date = _parse_milestone_date(item.year_or_date)
+        inferred = vedic_analysis.detect_topics(item.note or "")
+        effective_topic = (
+            item.topic
+            if item.topic != "general"
+            else (inferred[0] if inferred else "general")
+        )
+        parsed_milestones.append((item, m_date, effective_topic))
+        label_text = item.note.strip() or f"{effective_topic.title()} milestone"
+        feedback_notes.append(f"{item.year_or_date}: Incorrect — Note: {label_text}")
+
+    best_shift = 0
+    best_chart = chart
+    best_score = -1
+    best_details: List[str] = []
+
+    for cand_shift in cand_shifts:
+        cand_chart = chart if cand_shift == 0 else _build_shifted_chart(chart, cand_shift)
+        total_cand = 0
+        details: List[str] = []
+        for item, m_date, eff_topic in parsed_milestones:
+            sc, explain = _score_milestone_on_chart(cand_chart, m_date, eff_topic)
+            total_cand += sc
+            label = item.note.strip() or eff_topic.title()
+            details.append(f"• {item.year_or_date} ({label}): {explain}")
+
+        # Keep 0 min (verified current chart) unless an adjacent shift scores strictly higher.
+        if total_cand > best_score:
+            best_score = total_cand
+            best_chart = cand_chart
+            best_shift = cand_shift
+            best_details = details
+
+    if best_shift != 0:
+        direction = "earlier" if best_shift < 0 else "later"
+        header = (
+            f"Matched your real milestones for {profile_name} with a gentle "
+            f"{abs(best_shift)} min {direction} shift ({best_shift:+d} min; total offset "
+            f"{total_shift_minutes + best_shift:+d} min) to "
+            f"{best_chart.calculated_time.strftime('%H:%M')} "
+            f"({best_chart.lagna.rashi_name} Lagna, D9 {best_chart.lagna.navamsa_rashi_name}):"
+        )
+    else:
+        header = (
+            f"Matched your real milestones directly on {profile_name}'s current chart "
+            f"({best_chart.calculated_time.strftime('%H:%M')}, {best_chart.lagna.rashi_name} "
+            f"Lagna, D9 {best_chart.lagna.navamsa_rashi_name}) and anchored Past Events to them:"
+        )
+
+    reply = (
+        header
+        + "\n\n"
+        + "\n".join(best_details)
+        + "\n\nPast Events to Verify have been updated around these real dates."
+    )
+    decision = RectificationDecision(
+        assistant_reply=reply,
+        proposed_time_shift_minutes=best_shift,
+        follow_up_questions=[
+            "Yes, this chart & milestone alignment matches my life",
+            "Ask about marriage or career in my updated chart",
+        ],
+        ready_to_confirm=False,
+        used_gemini=False,
+    )
+    return decision, feedback_notes

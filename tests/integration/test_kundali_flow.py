@@ -106,18 +106,50 @@ async def test_minimal_profile_kundali_rectification_and_confirm(client: AsyncCl
     assert "Mahadasha in 2027" in year_reply
     assert "**" not in year_reply
 
-    # 4. User reports summary is not right -> AI asks questions and shifts/recomputes chart
+    # 3d. Manglik, spiritual status, and open-ended Kundali questions work without shifting
+    manglik_res = await client.post(
+        f"/api/kundali/sessions/{session_id}/chat",
+        headers=headers_a,
+        json={"message": "Am I Manglik and what is my spiritual status?"},
+    )
+    assert manglik_res.status_code == 200
+    assert manglik_res.json()["iteration"] == 1
+    manglik_reply = manglik_res.json()["messages"][-1]["content"]
+    assert "Manglik" in manglik_reply or "Mangal Dosha" in manglik_reply
+    assert "Spiritual" in manglik_reply
+
+    open_res = await client.post(
+        f"/api/kundali/sessions/{session_id}/chat",
+        headers=headers_a,
+        json={"message": "What is my strongest planet in this kundali?"},
+    )
+    assert open_res.status_code == 200
+    assert open_res.json()["iteration"] == 1
+    assert "didn't recognize" not in open_res.json()["messages"][-1]["content"].lower()
+
+    # 4. User reports past event mismatch -> rectifies UP or DOWN without oscillating
     chat_res = await client.post(
         f"/api/kundali/sessions/{session_id}/chat",
         headers=headers_a,
-        json={"message": "This summary is not right, past events don't match my career."},
+        json={"message": "Marriage was already done in May 2026 and it is not showing."},
     )
     assert chat_res.status_code == 200
     updated = chat_res.json()
     assert updated["iteration"] == 2
-    assert updated["total_shift_minutes"] != 0
-    assert len(updated["messages"]) == 9
+    first_total_shift = updated["total_shift_minutes"]
+    assert first_total_shift != 0
+    assert len(updated["messages"]) == 13
     assert len(updated["messages"][-1]["follow_up_questions"]) >= 1
+
+    # Second mismatch explores a new unvisited offset rather than bouncing back to 0
+    chat_res_neg2 = await client.post(
+        f"/api/kundali/sessions/{session_id}/chat",
+        headers=headers_a,
+        json={"message": "Still not right, try another time."},
+    )
+    assert chat_res_neg2.status_code == 200
+    assert chat_res_neg2.json()["iteration"] == 3
+    assert chat_res_neg2.json()["total_shift_minutes"] not in (0, first_total_shift)
 
     # 5. User says half right and requests explicit shift
     chat_res_2 = await client.post(
@@ -127,9 +159,55 @@ async def test_minimal_profile_kundali_rectification_and_confirm(client: AsyncCl
     )
     assert chat_res_2.status_code == 200
     updated_2 = chat_res_2.json()
-    assert updated_2["iteration"] == 3
+    assert updated_2["iteration"] == 4
 
-    # 6. User confirms rectified chart -> saved back to birth profile
+    # 6. Batch per-event verification & user notes rectifies and regenerates past events
+    verify_res = await client.post(
+        f"/api/kundali/sessions/{session_id}/verify-events",
+        headers=headers_a,
+        json={
+            "events": [
+                {
+                    "period": "2012–2015",
+                    "title": "Rahu/Saturn Antardasha",
+                    "predicted_text": "Home changes",
+                    "status": "correct",
+                },
+                {
+                    "period": "2024–2026",
+                    "title": "Rahu/Mercury Antardasha",
+                    "predicted_text": "Expenses rising",
+                    "status": "incorrect",
+                    "user_note": "Actually got married and started a software job in 2025",
+                },
+            ]
+        },
+    )
+    assert verify_res.status_code == 200
+    verified = verify_res.json()
+    assert verified["iteration"] == 5
+    assert len(verified["summary"]["testable_past_events"]) >= 1
+    assert "Past event verification:" in verified["messages"][-2]["content"]
+
+    # When all verified events are marked correct, no extra shift occurs
+    all_ok_res = await client.post(
+        f"/api/kundali/sessions/{session_id}/verify-events",
+        headers=headers_a,
+        json={
+            "events": [
+                {
+                    "period": "2024–2026",
+                    "title": "Period",
+                    "predicted_text": "Career & marriage",
+                    "status": "correct",
+                }
+            ]
+        },
+    )
+    assert all_ok_res.status_code == 200
+    assert all_ok_res.json()["iteration"] == 5
+
+    # 7. User confirms rectified chart -> saved back to birth profile
     confirm_res = await client.post(
         f"/api/kundali/sessions/{session_id}/confirm",
         headers=headers_a,
@@ -141,3 +219,90 @@ async def test_minimal_profile_kundali_rectification_and_confirm(client: AsyncCl
     refetched_profile = await client.get(f"/api/profiles/{profile_id}", headers=headers_a)
     assert refetched_profile.status_code == 200
     assert refetched_profile.json()["birth_time"] == confirmed["current_birth_time"]
+
+
+async def test_edit_birth_profile_resolves_place_and_recalculates_session(
+    client: AsyncClient,
+) -> None:
+    headers = await _register_and_headers(client, "editor@example.com")
+
+    created_res = await client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "Wrong Name",
+            "birth_date": "1996-04-10",
+            "birth_time": "10:15:00",
+            "place_name": "Ahmedabad",
+        },
+    )
+    assert created_res.status_code == 201
+    profile_id = created_res.json()["id"]
+
+    sess_res = await client.post(
+        "/api/kundali/sessions",
+        headers=headers,
+        json={"profile_id": profile_id, "uncertainty_minutes": 30},
+    )
+    assert sess_res.status_code == 201
+    original_session = sess_res.json()
+    original_lagna = original_session["chart"]["lagna"]["rashi_name"]
+
+    # Edit profile with corrected name, date, time (12h shift changes Lagna) & new city
+    edit_res = await client.patch(
+        f"/api/profiles/{profile_id}",
+        headers=headers,
+        json={
+            "name": "Riya Sharma",
+            "birth_date": "1996-04-11",
+            "birth_time": "22:45:00",
+            "place_name": "Delhi",
+            "ayanamsa": "LAHIRI",
+        },
+    )
+    assert edit_res.status_code == 200
+    edited = edit_res.json()
+    assert edited["name"] == "Riya Sharma"
+    assert "Delhi" in edited["place_name"]
+    assert 28.0 < edited["latitude"] < 29.5
+
+    # Existing session automatically reflects the corrected details and recalculated chart
+    sessions_res = await client.get(
+        f"/api/kundali/profiles/{profile_id}/sessions",
+        headers=headers,
+    )
+    assert sessions_res.status_code == 200
+    updated_session = sessions_res.json()[0]
+    assert updated_session["profile_name"] == "Riya Sharma"
+    assert updated_session["current_birth_date"] == "1996-04-11"
+    assert updated_session["current_birth_time"] == "22:45:00"
+    assert updated_session["total_shift_minutes"] == 0
+    assert updated_session["chart"]["lagna"]["rashi_name"] != original_lagna
+    assert "Riya Sharma" in updated_session["summary"]["headline"]
+
+    # Match real life dated milestones directly against Dasha, Pratyantardasha & Gochar
+    match_res = await client.post(
+        f"/api/kundali/sessions/{updated_session['id']}/match-milestones",
+        headers=headers,
+        json={
+            "milestones": [
+                {
+                    "year_or_date": "2018-06",
+                    "topic": "education",
+                    "note": "Completed engineering degree",
+                },
+                {
+                    "year_or_date": "2024-05",
+                    "topic": "marriage",
+                    "note": "Got married in May 2024",
+                },
+            ]
+        },
+    )
+    assert match_res.status_code == 200
+    matched = match_res.json()
+    reply = matched["messages"][-1]["content"]
+    assert "2018-06" in reply
+    assert "2024-05" in reply
+    assert "Dasha:" in reply
+    assert abs(matched["total_shift_minutes"]) <= 60

@@ -1,5 +1,5 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { CalendarDays, ChevronDown, MapPin, Search, Sparkles, Trash2 } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { CalendarDays, ChevronDown, MapPin, Pencil, Search, Sparkles, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -9,6 +9,7 @@ import {
   deleteBirthProfile,
   listBirthProfiles,
   searchPlaces,
+  updateBirthProfile,
 } from "../api/client";
 import { approxLagnaSignFromProfile, signByIndex } from "../lib/astro";
 import { cn } from "../lib/utils";
@@ -31,6 +32,8 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [generatingName, setGeneratingName] = useState<string | null>(null);
+  const [editingProfile, setEditingProfile] = useState<BirthProfile | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
 
   // Minimum required Kundali inputs
   const [name, setName] = useState("");
@@ -96,22 +99,77 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
     }
   }
 
-  async function handleCreateAndGenerate(event: FormEvent) {
+  function startEditing(profile: BirthProfile) {
+    setEditingProfile(profile);
+    setError(null);
+    setName(profile.name);
+    setBirthDate(profile.birth_date);
+    setBirthTime(profile.birth_time.slice(0, 5));
+    setPlaceName(profile.place_name);
+    setLatitude(String(profile.latitude));
+    setLongitude(String(profile.longitude));
+    setTimezoneOffset(String(profile.timezone_offset));
+    setAyanamsa(profile.ayanamsa);
+    setNotes(profile.notes ?? "");
+    setSelectedPlace(null);
+    setPlaceSuggestions([]);
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function cancelEditing() {
+    setEditingProfile(null);
+    setError(null);
+    setName("");
+    setBirthDate("1995-06-15");
+    setBirthTime("14:30");
+    setPlaceName("Ahmedabad, Gujarat, India");
+    setLatitude("");
+    setLongitude("");
+    setTimezoneOffset("");
+    setAyanamsa("LAHIRI");
+    setNotes("");
+    setSelectedPlace(null);
+    setPlaceSuggestions([]);
+  }
+
+  async function handleSubmitProfile(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
     setGeneratingName(name.trim() || "Native");
     try {
+      const normalizedTime = birthTime.length === 5 ? `${birthTime}:00` : birthTime;
+      const latNum = latitude ? Number(latitude) : selectedPlace?.latitude;
+      const lonNum = longitude ? Number(longitude) : selectedPlace?.longitude;
+      const tzNum = timezoneOffset ? Number(timezoneOffset) : selectedPlace?.timezone_offset;
+
+      if (editingProfile) {
+        const updated = await updateBirthProfile(editingProfile.id, {
+          name,
+          birth_date: birthDate,
+          birth_time: normalizedTime,
+          place_name: placeName,
+          latitude: latNum,
+          longitude: lonNum,
+          timezone_offset: tzNum,
+          ayanamsa,
+          notes: notes.trim(),
+        });
+        setProfiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setEditingProfile(null);
+        toast.success(`Updated details for ${updated.name}`);
+        navigate(`/kundli/${updated.id}`);
+        return;
+      }
+
       const created = await createBirthProfile({
         name,
         birth_date: birthDate,
-        birth_time: birthTime.length === 5 ? `${birthTime}:00` : birthTime,
+        birth_time: normalizedTime,
         place_name: placeName,
-        latitude: latitude ? Number(latitude) : selectedPlace?.latitude,
-        longitude: longitude ? Number(longitude) : selectedPlace?.longitude,
-        timezone_offset: timezoneOffset
-          ? Number(timezoneOffset)
-          : selectedPlace?.timezone_offset,
+        latitude: latNum,
+        longitude: lonNum,
+        timezone_offset: tzNum,
         ayanamsa,
         notes: notes.trim() || undefined,
       });
@@ -123,7 +181,7 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
       );
       navigate(`/kundli/${created.id}`, { state: { session, fresh: true } });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to generate Kundali.";
+      const msg = err instanceof Error ? err.message : "Failed to save profile & generate Kundali.";
       setError(msg);
       setGeneratingName(null);
       toast.error(msg);
@@ -234,6 +292,15 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
                         </button>
                         <button
                           type="button"
+                          aria-label={`Edit ${p.name}`}
+                          title="Edit birth details"
+                          onClick={() => startEditing(p)}
+                          className="cursor-pointer rounded-full border border-border p-2 text-muted-foreground transition-colors hover:border-primary hover:bg-primary/10 hover:text-primary"
+                        >
+                          <Pencil className="size-4" />
+                        </button>
+                        <button
+                          type="button"
                           aria-label={`Delete ${p.name}`}
                           onClick={() => void handleDelete(p)}
                           className="cursor-pointer rounded-full border border-border p-2 text-muted-foreground transition-colors hover:border-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -254,17 +321,35 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
           )}
         </section>
 
-        <GlowCard
-          className="animate-fade-up px-6 pt-7 sm:px-10"
-          style={{ animationDelay: "150ms" }}
-        >
-          <p className="eyebrow">New chart</p>
-          <h1 className="mt-1 text-5xl font-semibold">Prepare Kundali</h1>
-          <p className="mt-2 mb-7 text-muted-foreground">
-            Three short steps — coordinates and timezone are found for you.
-          </p>
+        <div ref={formRef}>
+          <GlowCard
+            className="animate-fade-up px-6 pt-7 sm:px-10"
+            style={{ animationDelay: "150ms" }}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="eyebrow">{editingProfile ? "Update details" : "New chart"}</p>
+                <h1 className="mt-1 text-5xl font-semibold">
+                  {editingProfile ? `Edit ${editingProfile.name}` : "Prepare Kundali"}
+                </h1>
+                <p className="mt-2 mb-7 text-muted-foreground">
+                  {editingProfile
+                    ? "Fix any birth detail below — coordinates and Kundali chart recalculate automatically."
+                    : "Three short steps — coordinates and timezone are found for you."}
+                </p>
+              </div>
+              {editingProfile && (
+                <button
+                  type="button"
+                  onClick={cancelEditing}
+                  className="btn-ghost px-4 py-2 text-sm"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
 
-          <form onSubmit={handleCreateAndGenerate}>
+            <form onSubmit={handleSubmitProfile}>
             <div className={rowCls}>
               {step("01", "Who", "The person this chart is for.")}
               <label>
@@ -333,8 +418,14 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
                       required
                       value={placeName}
                       onChange={(e) => {
-                        setPlaceName(e.target.value);
+                        const nextPlace = e.target.value;
+                        setPlaceName(nextPlace);
                         setSelectedPlace(null);
+                        if (editingProfile && nextPlace.trim() !== editingProfile.place_name) {
+                          setLatitude("");
+                          setLongitude("");
+                          setTimezoneOffset("");
+                        }
                       }}
                       placeholder="e.g. Ahmedabad, India"
                     />
@@ -474,19 +565,33 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
 
             <div className="flex flex-col items-center gap-3 border-t border-border py-7 sm:flex-row sm:justify-between">
               <p className="text-sm text-muted-foreground">
-                Your chart, summary and past events appear on the next page.
+                {editingProfile
+                  ? "Saving regenerates the Kundali chart, summary, and past events."
+                  : "Your chart, summary and past events appear on the next page."}
               </p>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="btn-gold w-full px-8 py-3.5 text-base sm:w-auto"
-              >
-                {submitting ? <OrbitSpinner /> : <Sparkles className="size-4" />}
-                Prepare Kundali &amp; Summary
-              </button>
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                {editingProfile && (
+                  <button
+                    type="button"
+                    onClick={cancelEditing}
+                    className="btn-ghost px-5 py-3 text-sm"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-gold w-full px-8 py-3.5 text-base sm:w-auto"
+                >
+                  {submitting ? <OrbitSpinner /> : <Sparkles className="size-4" />}
+                  {editingProfile ? "Save Changes & View Kundali" : "Prepare Kundali & Summary"}
+                </button>
+              </div>
             </div>
           </form>
         </GlowCard>
+        </div>
       </main>
     </>
   );

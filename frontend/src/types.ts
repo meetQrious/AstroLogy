@@ -110,6 +110,7 @@ export interface KundaliSummary {
   testable_past_events: string[];
   rectification_note: string;
   generated_by: "gemini" | "builtin";
+  fallback_reason?: string | null;
 }
 
 export interface KundaliMessage {
@@ -120,6 +121,31 @@ export interface KundaliMessage {
   time_shift_minutes: number;
   follow_up_questions: string[];
   created_at: string;
+}
+
+export type PastEventStatus = "correct" | "partial" | "incorrect";
+
+export interface PastEventFeedbackItem {
+  period: string;
+  title: string;
+  predicted_text: string;
+  status: PastEventStatus;
+  user_note?: string;
+}
+
+export type MilestoneTopic =
+  | "marriage"
+  | "profession"
+  | "education"
+  | "relocation"
+  | "finance"
+  | "health"
+  | "general";
+
+export interface RealMilestoneItem {
+  year_or_date: string;
+  topic: MilestoneTopic;
+  note: string;
 }
 
 export interface KundaliSession {

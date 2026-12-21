@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Literal, cast
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -13,6 +13,8 @@ from app.schemas.kundali import (
     KundaliMessageResponse,
     KundaliSessionResponse,
     KundaliSummary,
+    PastEventFeedbackItem,
+    RealMilestoneItem,
 )
 from app.services import birth_profile_service, kundali_service, rectification_service
 
@@ -23,7 +25,7 @@ def _to_response(session: KundaliSession, profile: BirthProfile) -> KundaliSessi
     messages = [
         KundaliMessageResponse(
             id=m.id,
-            role=m.role,  # type: ignore[arg-type]
+            role=cast(Literal["assistant", "user", "system"], m.role),
             content=m.content,
             chart_iteration=m.chart_iteration,
             time_shift_minutes=m.time_shift_minutes,
@@ -36,7 +38,7 @@ def _to_response(session: KundaliSession, profile: BirthProfile) -> KundaliSessi
         id=session.id,
         profile_id=profile.id,
         profile_name=profile.name,
-        status=session.status,  # type: ignore[arg-type]
+        status=cast(Literal["draft", "rectifying", "confirmed"], session.status),
         iteration=session.iteration,
         uncertainty_minutes=session.uncertainty_minutes,
         original_birth_date=profile.birth_date,
@@ -171,6 +173,7 @@ async def get_session(
 async def _recompute_session(
     session: KundaliSession,
     shift_minutes: int,
+    feedback_notes: list[str] | None = None,
 ) -> tuple[KundaliChartData, KundaliSummary]:
     profile = session.birth_profile
     new_date, new_time = kundali_service.apply_time_shift(
@@ -187,7 +190,11 @@ async def _recompute_session(
         timezone_offset=profile.timezone_offset,
         ayanamsa=profile.ayanamsa,
     )
-    new_summary = await rectification_service.generate_kundali_summary(profile.name, new_chart)
+    new_summary = await rectification_service.generate_kundali_summary(
+        profile.name,
+        new_chart,
+        feedback_notes=feedback_notes,
+    )
 
     session.current_birth_date = new_date
     session.current_birth_time = new_time
@@ -355,6 +362,137 @@ async def refresh_session_summary(
     new_summary = await rectification_service.generate_kundali_summary(profile.name, new_chart)
     session.chart_json = new_chart.model_dump(mode="json")
     session.summary_json = new_summary.model_dump(mode="json")
+    await db.commit()
+
+    refreshed = await _get_owned_session(db, user_id, session.id)
+    return _to_response(refreshed, refreshed.birth_profile)
+
+
+async def verify_events_and_rectify(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+    events: List[PastEventFeedbackItem],
+) -> KundaliSessionResponse:
+    """Apply per-event verification & user notes to rectify time and regenerate past events."""
+    session = await _get_owned_session(db, user_id, session_id)
+    profile = session.birth_profile
+    current_chart = KundaliChartData.model_validate(session.chart_json)
+    tried_shifts = [m.time_shift_minutes for m in session.messages if m.time_shift_minutes != 0]
+
+    summary_parts: List[str] = []
+    feedback_notes: List[str] = []
+    for ev in events:
+        status_label = (
+            "Correct"
+            if ev.status == "correct"
+            else "Half Right"
+            if ev.status == "partial"
+            else "Incorrect"
+        )
+        note_part = (
+            f" — Note: {ev.user_note.strip()}"
+            if ev.user_note and ev.user_note.strip()
+            else ""
+        )
+        line = f"{ev.period}: {status_label}{note_part}"
+        summary_parts.append(line)
+        feedback_notes.append(line)
+
+    user_msg = KundaliChatMessage(
+        session_id=session.id,
+        role="user",
+        content="Past event verification:\n• " + "\n• ".join(summary_parts),
+        chart_iteration=session.iteration,
+        time_shift_minutes=0,
+        follow_up_questions_json=[],
+    )
+    db.add(user_msg)
+    await db.flush()
+
+    decision = await rectification_service.analyze_past_events_feedback(
+        profile_name=profile.name,
+        chart=current_chart,
+        uncertainty_minutes=session.uncertainty_minutes,
+        total_shift_minutes=session.total_shift_minutes,
+        tried_shifts=tried_shifts,
+        events=events,
+    )
+
+    shift = decision.proposed_time_shift_minutes
+    if shift != 0:
+        await _recompute_session(session, shift, feedback_notes=feedback_notes)
+
+    assistant_msg = KundaliChatMessage(
+        session_id=session.id,
+        role="assistant",
+        content=decision.assistant_reply,
+        chart_iteration=session.iteration,
+        time_shift_minutes=shift,
+        follow_up_questions_json=decision.follow_up_questions,
+    )
+    db.add(assistant_msg)
+    await db.commit()
+
+    refreshed = await _get_owned_session(db, user_id, session.id)
+    return _to_response(refreshed, refreshed.birth_profile)
+
+
+async def match_milestones_and_rectify(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+    milestones: List[RealMilestoneItem],
+) -> KundaliSessionResponse:
+    """Anchor rectification and Past Events directly onto the user's real dated milestones."""
+    session = await _get_owned_session(db, user_id, session_id)
+    profile = session.birth_profile
+    current_chart = KundaliChartData.model_validate(session.chart_json)
+    tried_shifts = [m.time_shift_minutes for m in session.messages if m.time_shift_minutes != 0]
+
+    lines = [
+        f"{m.year_or_date} ({m.topic})" + (f" — {m.note.strip()}" if m.note.strip() else "")
+        for m in milestones
+    ]
+    user_msg = KundaliChatMessage(
+        session_id=session.id,
+        role="user",
+        content="Real life milestones to match:\n• " + "\n• ".join(lines),
+        chart_iteration=session.iteration,
+        time_shift_minutes=0,
+        follow_up_questions_json=[],
+    )
+    db.add(user_msg)
+    await db.flush()
+
+    decision, feedback_notes = rectification_service.analyze_real_milestones(
+        profile_name=profile.name,
+        chart=current_chart,
+        total_shift_minutes=session.total_shift_minutes,
+        tried_shifts=tried_shifts,
+        milestones=milestones,
+    )
+
+    shift = decision.proposed_time_shift_minutes
+    if shift != 0:
+        await _recompute_session(session, shift, feedback_notes=feedback_notes)
+    else:
+        summary = await rectification_service.generate_kundali_summary(
+            profile.name,
+            current_chart,
+            feedback_notes=feedback_notes,
+        )
+        session.summary_json = summary.model_dump(mode="json")
+
+    assistant_msg = KundaliChatMessage(
+        session_id=session.id,
+        role="assistant",
+        content=decision.assistant_reply,
+        chart_iteration=session.iteration,
+        time_shift_minutes=shift,
+        follow_up_questions_json=decision.follow_up_questions,
+    )
+    db.add(assistant_msg)
     await db.commit()
 
     refreshed = await _get_owned_session(db, user_id, session.id)

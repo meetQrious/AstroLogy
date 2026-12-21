@@ -2,7 +2,9 @@ import type {
   BirthProfile,
   BirthProfileInput,
   KundaliSession,
+  PastEventFeedbackItem,
   PlaceCandidate,
+  RealMilestoneItem,
   UserProfile,
 } from "../types";
 
@@ -83,6 +85,16 @@ export function createBirthProfile(payload: BirthProfileInput): Promise<BirthPro
   });
 }
 
+export function updateBirthProfile(
+  profileId: string,
+  payload: Partial<BirthProfileInput>,
+): Promise<BirthProfile> {
+  return apiFetch<BirthProfile>(`/api/profiles/${profileId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteBirthProfile(profileId: string): Promise<void> {
   return apiFetch<void>(`/api/profiles/${profileId}`, {
     method: "DELETE",
@@ -144,5 +156,25 @@ export function confirmKundaliSession(sessionId: string): Promise<KundaliSession
 export function refreshKundaliSession(sessionId: string): Promise<KundaliSession> {
   return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/refresh`, {
     method: "POST",
+  });
+}
+
+export function verifyKundaliEvents(
+  sessionId: string,
+  events: PastEventFeedbackItem[],
+): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/verify-events`, {
+    method: "POST",
+    body: JSON.stringify({ events }),
+  });
+}
+
+export function matchKundaliMilestones(
+  sessionId: string,
+  milestones: RealMilestoneItem[],
+): Promise<KundaliSession> {
+  return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/match-milestones`, {
+    method: "POST",
+    body: JSON.stringify({ milestones }),
   });
 }

@@ -368,3 +368,19 @@ def calculate_kundali(
         mahadashas=mahadashas,
         nearby_transitions=transitions,
     )
+
+
+def calculate_transit_houses(
+    chart: KundaliChartData,
+    target_date: date,
+) -> Dict[str, int]:
+    """Return D1 Gochar transit house (1..12) for Jupiter and Saturn on target_date."""
+    sid_flag = _configure_ayanamsa(chart.ayanamsa)
+    jd_ut = _julian_day_ut(target_date, time(12, 0), chart.timezone_offset)
+    lagna_rashi = chart.lagna.rashi_index
+    result: Dict[str, int] = {}
+    for name, body_id in (("Jupiter", swe.JUPITER), ("Saturn", swe.SATURN)):
+        xx, _ = swe.calc_ut(jd_ut, body_id, sid_flag)
+        rashi_idx = int((xx[0] % 360.0) // 30.0) % 12
+        result[name] = ((rashi_idx - lagna_rashi) % 12) + 1
+    return result

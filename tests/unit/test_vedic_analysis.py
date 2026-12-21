@@ -89,6 +89,40 @@ def test_year_and_timing_analysis_has_no_raw_stars() -> None:
     assert len(windows) >= 1
 
 
+def test_manglik_spiritual_yogas_and_meena_may_2026_marriage() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 7, 8),
+        birth_time=time(23, 50),
+        place_name="Jamnagar, Gujarat, India",
+        latitude=22.4707,
+        longitude=70.0577,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+
+    marriage_text = vedic_analysis.analyze_topic_from_chart(
+        chart, "marriage", include_timing_windows=True
+    )
+    # Recent May 2024 - Jul 2026 Jupiter/Jupiter window covering May 2026 must be visible
+    assert "2026" in marriage_text
+    assert "Venus/Rahu in D9 7th house" not in marriage_text
+
+    manglik_text = vedic_analysis.analyze_topic_from_chart(chart, "manglik")
+    assert "Mangal Dosha" in manglik_text or "Manglik" in manglik_text
+
+    spiritual_text = vedic_analysis.analyze_topic_from_chart(chart, "spirituality")
+    assert "Ketu" in spiritual_text and "12th" in spiritual_text
+
+    yogas_text = vedic_analysis.analyze_topic_from_chart(chart, "yogas")
+    assert "Budhaditya Yoga" in yogas_text
+    assert "Bhadra Mahapurusha Yoga" in yogas_text
+
+    open_answer = vedic_analysis.answer_any_kundali_question(
+        chart, "How is my luck and father support?"
+    )
+    assert "House 9" in open_answer
+
+
 def test_marriage_timing_windows_are_realistic_and_sensitivity_differs() -> None:
     chart = kundali_service.calculate_kundali(
         birth_date=date(2001, 7, 8),
@@ -102,7 +136,7 @@ def test_marriage_timing_windows_are_realistic_and_sensitivity_differs() -> None
     marriage_reply = vedic_analysis.analyze_topic_from_chart(
         chart, "marriage", include_timing_windows=True
     )
-    assert "Your strongest upcoming marriage window is" in marriage_reply
+    assert "Your key marriage windows include" in marriage_reply
     assert "2059" not in marriage_reply
     assert "2066" not in marriage_reply
     assert "moves D9 Navamsa Lagna to Kanya" not in marriage_reply
@@ -139,3 +173,28 @@ def test_birth_info_children_health_dasha_and_planet_questions() -> None:
     planet_reply = vedic_analysis.analyze_planet_or_house(chart, "where is my jupiter?")
     assert planet_reply is not None
     assert "Jupiter in Your Chart" in planet_reply
+
+
+def test_marriage_verdict_is_strictly_love_or_arranged() -> None:
+    for birth_dt, birth_tm in (
+        (date(2001, 7, 8), time(23, 50)),
+        (date(2001, 5, 20), time(15, 32)),
+        (date(2004, 10, 11), time(16, 45)),
+        (date(1995, 6, 15), time(14, 30)),
+    ):
+        chart = kundali_service.calculate_kundali(
+            birth_date=birth_dt,
+            birth_time=birth_tm,
+            place_name="Ahmedabad, India",
+            latitude=23.0225,
+            longitude=72.5714,
+            timezone_offset=5.5,
+            ayanamsa="LAHIRI",
+        )
+        reply = vedic_analysis.analyze_topic_from_chart(
+            chart, "marriage", include_timing_windows=True
+        )
+        lower = reply.lower()
+        assert "semi-arranged" not in lower
+        assert "love-cum-arranged" not in lower
+        assert ("love marriage" in lower) ^ ("arranged marriage" in lower)

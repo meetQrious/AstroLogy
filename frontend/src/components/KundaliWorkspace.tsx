@@ -1,5 +1,5 @@
 import { type FormEvent, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CircleCheck, Clock, RefreshCw, Send, Sparkles } from "lucide-react";
+import { ArrowLeft, CircleCheck, Clock, Pencil, Plus, RefreshCw, Search, Send, Sparkles, X } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -8,13 +8,26 @@ import {
   createKundaliSession,
   listBirthProfiles,
   listProfileSessions,
+  matchKundaliMilestones,
   refreshKundaliSession,
+  searchPlaces,
   sendKundaliChat,
   shiftKundaliTime,
+  updateBirthProfile,
+  verifyKundaliEvents,
 } from "../api/client";
 import { parsePastEventItem, planetAbbr, planetGlyph } from "../lib/astro";
 import { cn } from "../lib/utils";
-import type { KundaliSession, UserProfile } from "../types";
+import type {
+  BirthProfile,
+  KundaliSession,
+  MilestoneTopic,
+  PastEventFeedbackItem,
+  PastEventStatus,
+  PlaceCandidate,
+  RealMilestoneItem,
+  UserProfile,
+} from "../types";
 import { AppHeader } from "./astro/AppHeader";
 import { CosmicLoader, KundliGenerating, StarDots } from "./astro/CosmicLoader";
 import { GlowCard } from "./astro/GlowCard";
@@ -147,9 +160,25 @@ export function KundaliWorkspace({
   const routeState = (location.state as KundaliRouteState | null) ?? null;
 
   const [session, setSession] = useState<KundaliSession | null>(routeState?.session ?? null);
+  const [profile, setProfile] = useState<BirthProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(!routeState?.session);
   const [loadName, setLoadName] = useState<string>(routeState?.session?.profile_name ?? "Native");
   const [notFound, setNotFound] = useState(false);
+
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [searchingEditPlace, setSearchingEditPlace] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editBirthDate, setEditBirthDate] = useState("");
+  const [editBirthTime, setEditBirthTime] = useState("");
+  const [editPlaceName, setEditPlaceName] = useState("");
+  const [editPlaceSuggestions, setEditPlaceSuggestions] = useState<PlaceCandidate[]>([]);
+  const [editSelectedPlace, setEditSelectedPlace] = useState<PlaceCandidate | null>(null);
+  const [editLat, setEditLat] = useState("");
+  const [editLon, setEditLon] = useState("");
+  const [editTz, setEditTz] = useState("");
+  const [editAyanamsa, setEditAyanamsa] = useState("LAHIRI");
+  const [editNotes, setEditNotes] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -159,12 +188,27 @@ export function KundaliWorkspace({
   const [division, setDivision] = useState<"d1" | "d9">("d1");
   const [tab, setTab] = useState<"events" | "themes" | "planets" | "dasha">("events");
   const [activeSign, setActiveSign] = useState<number | null>(null);
+  const [eventFeedback, setEventFeedback] = useState<
+    Record<number, { status?: PastEventStatus; note: string }>
+  >({});
+  const [milestones, setMilestones] = useState<RealMilestoneItem[]>([
+    { year_or_date: "", topic: "education", note: "" },
+    { year_or_date: "", topic: "profession", note: "" },
+  ]);
   const chatEnd = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (routeState?.session && routeState.session.profile_id === profileId) {
       setSession(routeState.session);
       setLoading(false);
+      void listBirthProfiles()
+        .then((list) => {
+          const found = list.find((p) => p.id === profileId) ?? null;
+          if (found) setProfile(found);
+        })
+        .catch(() => {
+          // Non-fatal; Edit button falls back cleanly once loaded
+        });
       return;
     }
     if (!profileId) {
@@ -184,7 +228,10 @@ export function KundaliWorkspace({
           if (!cancelled) setNotFound(true);
           return;
         }
-        if (!cancelled) setLoadName(found.name);
+        if (!cancelled) {
+          setProfile(found);
+          setLoadName(found.name);
+        }
 
         const existing = await listProfileSessions(found.id);
         const active =
@@ -217,6 +264,178 @@ export function KundaliWorkspace({
     () => (session ? session.summary.testable_past_events.map(parsePastEventItem) : []),
     [session],
   );
+
+  useEffect(() => {
+    setEventFeedback({});
+  }, [session?.id, session?.iteration]);
+
+  function setCardStatus(index: number, status: PastEventStatus) {
+    setEventFeedback((prev) => ({
+      ...prev,
+      [index]: {
+        status: prev[index]?.status === status ? undefined : status,
+        note: prev[index]?.note ?? "",
+      },
+    }));
+  }
+
+  function setCardNote(index: number, note: string) {
+    setEventFeedback((prev) => ({
+      ...prev,
+      [index]: {
+        status: prev[index]?.status,
+        note,
+      },
+    }));
+  }
+
+  async function handleMatchMilestonesSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!session || busy) return;
+    const valid = milestones
+      .map((m) => ({
+        year_or_date: m.year_or_date.trim(),
+        topic: m.topic,
+        note: m.note.trim(),
+      }))
+      .filter((m) => m.year_or_date.length >= 4);
+
+    if (valid.length === 0) {
+      toast.info("Enter at least one year or date (e.g. 2022 or 2026-05).");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const updated = await matchKundaliMilestones(session.id, valid);
+      setSession(updated);
+      toast.success(
+        updated.iteration > session.iteration
+          ? `Matched milestones & shifted to ${updated.current_birth_time.slice(0, 5)}`
+          : "Matched milestones & refreshed Past Events on your chart",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to match milestones.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyEventsSubmit() {
+    if (!session || busy) return;
+    const payload: PastEventFeedbackItem[] = [];
+    parsedEvents.forEach((ev, idx) => {
+      const fb = eventFeedback[idx];
+      const trimmedNote = fb?.note.trim() ?? "";
+      if (!fb?.status && !trimmedNote) return;
+      payload.push({
+        period: ev.period,
+        title: ev.title,
+        predicted_text: ev.text,
+        status: fb?.status ?? "incorrect",
+        user_note: trimmedNote || undefined,
+      });
+    });
+
+    if (payload.length === 0) {
+      toast.info("Mark at least one event or add a note before rectifying.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const updated = await verifyKundaliEvents(session.id, payload);
+      setSession(updated);
+      setEventFeedback({});
+      toast.success(
+        updated.iteration > session.iteration
+          ? `Chart rectified to ${updated.current_birth_time.slice(0, 5)} with updated Past Events`
+          : "All verified past events align with your current chart",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to apply past-event feedback.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEditDetails() {
+    if (!session) return;
+    setEditName(profile?.name ?? session.profile_name);
+    setEditBirthDate(profile?.birth_date ?? session.original_birth_date);
+    setEditBirthTime((profile?.birth_time ?? session.original_birth_time).slice(0, 5));
+    setEditPlaceName(profile?.place_name ?? session.chart.place_name);
+    setEditLat(String(profile?.latitude ?? session.chart.latitude));
+    setEditLon(String(profile?.longitude ?? session.chart.longitude));
+    setEditTz(String(profile?.timezone_offset ?? session.chart.timezone_offset));
+    setEditAyanamsa(profile?.ayanamsa ?? session.chart.ayanamsa);
+    setEditNotes(profile?.notes ?? "");
+    setEditSelectedPlace(null);
+    setEditPlaceSuggestions([]);
+    setEditingDetails(true);
+  }
+
+  async function handleEditPlaceLookup() {
+    if (editPlaceName.trim().length < 2) return;
+    setSearchingEditPlace(true);
+    try {
+      const results = await searchPlaces(editPlaceName.trim(), editBirthDate, editBirthTime);
+      setEditPlaceSuggestions(results);
+      if (results.length === 1) {
+        const cand = results[0];
+        setEditSelectedPlace(cand);
+        setEditPlaceName(cand.place_name);
+        setEditLat(String(cand.latitude));
+        setEditLon(String(cand.longitude));
+        setEditTz(String(cand.timezone_offset));
+        setEditPlaceSuggestions([]);
+      } else if (results.length === 0) {
+        toast.info("No exact place match found — try adding state or country.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to search birth place.");
+    } finally {
+      setSearchingEditPlace(false);
+    }
+  }
+
+  async function handleSaveEditedDetails(event: FormEvent) {
+    event.preventDefault();
+    if (!session || savingDetails) return;
+    const targetProfileId = profile?.id ?? session.profile_id;
+    setSavingDetails(true);
+    setBusy(true);
+    try {
+      const normalizedTime = editBirthTime.length === 5 ? `${editBirthTime}:00` : editBirthTime;
+      const updatedProfile = await updateBirthProfile(targetProfileId, {
+        name: editName,
+        birth_date: editBirthDate,
+        birth_time: normalizedTime,
+        place_name: editPlaceName,
+        latitude: editLat ? Number(editLat) : editSelectedPlace?.latitude,
+        longitude: editLon ? Number(editLon) : editSelectedPlace?.longitude,
+        timezone_offset: editTz ? Number(editTz) : editSelectedPlace?.timezone_offset,
+        ayanamsa: editAyanamsa,
+        notes: editNotes.trim(),
+      });
+      setProfile(updatedProfile);
+
+      const sessions = await listProfileSessions(updatedProfile.id);
+      const latest =
+        sessions.length > 0
+          ? sessions[0]
+          : await createKundaliSession(updatedProfile.id, session.uncertainty_minutes);
+      setSession(latest);
+      setEventFeedback({});
+      setEditingDetails(false);
+      toast.success(`Updated ${updatedProfile.name} and recalculated Kundali`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update birth details.");
+    } finally {
+      setSavingDetails(false);
+      setBusy(false);
+    }
+  }
 
   async function handleRefresh() {
     if (!session || busy) return;
@@ -345,6 +564,14 @@ export function KundaliWorkspace({
               >
                 <ArrowLeft className="size-4" /> Profiles
               </button>
+              <button
+                type="button"
+                onClick={() => (editingDetails ? setEditingDetails(false) : openEditDetails())}
+                className="btn-ghost px-3.5 py-1.5 text-sm"
+              >
+                {editingDetails ? <X className="size-4" /> : <Pencil className="size-3.5" />}
+                {editingDetails ? "Close Edit" : "Edit Details"}
+              </button>
               <span
                 className={cn(
                   "rounded-full border px-3 py-1 text-xs font-medium tracking-wide uppercase",
@@ -355,7 +582,10 @@ export function KundaliWorkspace({
               >
                 {session.status === "confirmed" ? "Confirmed" : "Rectifying"}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-nebula/30 bg-nebula/5 px-3 py-1 text-xs text-nebula">
+              <span
+                title={session.summary.fallback_reason ?? undefined}
+                className="inline-flex items-center gap-1.5 rounded-full border border-nebula/30 bg-nebula/5 px-3 py-1 text-xs text-nebula"
+              >
                 <Sparkles className="size-3.5" />
                 {session.summary.generated_by === "gemini" ? "Gemini AI" : "Built-in Engine"}
               </span>
@@ -367,6 +597,12 @@ export function KundaliWorkspace({
               )}
             </div>
 
+            {session.summary.fallback_reason && (
+              <p className="mt-2 rounded-xl border border-sun/40 bg-sun/10 px-3 py-1.5 text-xs text-muted-foreground">
+                {session.summary.fallback_reason}
+              </p>
+            )}
+
             <h1 className="mt-5 truncate text-6xl leading-tight font-semibold text-gold">
               {session.profile_name}
             </h1>
@@ -374,6 +610,144 @@ export function KundaliWorkspace({
               {session.current_birth_date} · {session.current_birth_time.slice(0, 5)} ·{" "}
               {chart.place_name} · Iteration #{session.iteration}
             </p>
+
+            {editingDetails && (
+              <form
+                onSubmit={handleSaveEditedDetails}
+                className="mt-4 space-y-3 rounded-2xl border border-primary/40 bg-secondary/50 p-4 animate-fade-up"
+              >
+                <p className="eyebrow">Correct Birth Details</p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label>
+                    <span className="mb-1 block text-xs text-muted-foreground">Full Name</span>
+                    <input
+                      className="field py-1.5 text-sm"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span className="mb-1 block text-xs text-muted-foreground">Birth Date</span>
+                    <input
+                      className="field py-1.5 text-sm"
+                      type="date"
+                      required
+                      value={editBirthDate}
+                      onChange={(e) => setEditBirthDate(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span className="mb-1 block text-xs text-muted-foreground">Birth Time</span>
+                    <input
+                      className="field py-1.5 text-sm"
+                      type="time"
+                      required
+                      value={editBirthTime}
+                      onChange={(e) => setEditBirthTime(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <span className="mb-1 block text-xs text-muted-foreground">Birth Place</span>
+                  <div className="flex gap-2">
+                    <input
+                      className="field py-1.5 text-sm"
+                      required
+                      value={editPlaceName}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setEditPlaceName(next);
+                        setEditSelectedPlace(null);
+                        if (next.trim() !== (profile?.place_name ?? session.chart.place_name)) {
+                          setEditLat("");
+                          setEditLon("");
+                          setEditTz("");
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleEditPlaceLookup()}
+                      disabled={searchingEditPlace}
+                      className="btn-ghost shrink-0 px-3 py-1.5 text-xs"
+                    >
+                      <Search className="size-3.5" />
+                      {searchingEditPlace ? "…" : "Lookup"}
+                    </button>
+                  </div>
+                  {editPlaceSuggestions.length > 0 && (
+                    <div className="mt-1.5 space-y-1 rounded-xl border border-border bg-card p-1.5">
+                      {editPlaceSuggestions.map((cand) => (
+                        <button
+                          key={`${cand.place_name}-${cand.latitude}-${cand.longitude}`}
+                          type="button"
+                          onClick={() => {
+                            setEditSelectedPlace(cand);
+                            setEditPlaceName(cand.place_name);
+                            setEditLat(String(cand.latitude));
+                            setEditLon(String(cand.longitude));
+                            setEditTz(String(cand.timezone_offset));
+                            setEditPlaceSuggestions([]);
+                          }}
+                          className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-primary/10"
+                        >
+                          <span className="font-medium text-foreground">{cand.place_name}</span>
+                          <span className="text-muted-foreground">
+                            UTC{cand.timezone_offset >= 0 ? "+" : ""}
+                            {cand.timezone_offset}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label>
+                    <span className="mb-1 block text-xs text-muted-foreground">Ayanamsa</span>
+                    <select
+                      className="field py-1.5 text-sm"
+                      value={editAyanamsa}
+                      onChange={(e) => setEditAyanamsa(e.target.value)}
+                    >
+                      <option value="LAHIRI">Lahiri (Chitrapaksha)</option>
+                      <option value="RAMAN">Raman</option>
+                      <option value="KRISHNAMURTI">KP (Krishnamurti)</option>
+                      <option value="TROPICAL">Tropical (Western)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span className="mb-1 block text-xs text-muted-foreground">Notes</span>
+                    <input
+                      className="field py-1.5 text-sm"
+                      placeholder="Optional life events or context…"
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDetails(false)}
+                    className="btn-ghost px-3.5 py-1.5 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingDetails}
+                    className="btn-gold px-4 py-1.5 text-xs"
+                  >
+                    <Sparkles className="size-3.5" />
+                    {savingDetails ? "Recalculating…" : "Save & Recalculate Chart"}
+                  </button>
+                </div>
+              </form>
+            )}
 
             <p className="eyebrow mt-6">Kundali Summary</p>
             <p className="mt-2 font-display text-2xl leading-snug">
@@ -495,35 +869,228 @@ export function KundaliWorkspace({
               <section className="mt-6">
                 <h2 className="text-3xl font-semibold">Past Events to Verify</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Check these chart-specific periods against real life, then tell the astrologer
-                  what matched.
+                  Mark each period as Correct, Half Right, or Incorrect and add what actually
+                  happened to rectify the chart and regenerate past events.
                 </p>
                 <ol className="mt-5 grid gap-4 sm:grid-cols-2">
-                  {parsedEvents.map((e, i) => (
-                    <li
-                      key={`${e.period}-${i}`}
-                      style={{ animationDelay: `${i * 100}ms` }}
-                      className={cn(
-                        "group animate-fade-up rounded-2xl border bg-card p-5 transition-all duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[var(--shadow-gold)]",
-                        e.active ? "border-sun" : "border-border",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-display text-3xl text-primary">{e.period}</p>
-                        <span
-                          className={cn(
-                            "size-2.5 shrink-0 rounded-full border border-primary transition-all group-hover:scale-150 group-hover:bg-primary",
-                            e.active && "animate-glow bg-primary",
-                          )}
-                        />
-                      </div>
-                      <p className="mt-1 text-xs font-medium tracking-wide text-nebula">
-                        {e.title}
-                      </p>
-                      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{e.text}</p>
-                    </li>
-                  ))}
+                  {parsedEvents.map((e, i) => {
+                    const fb = eventFeedback[i];
+                    const status = fb?.status;
+                    const note = fb?.note ?? "";
+                    return (
+                      <li
+                        key={`${e.period}-${i}`}
+                        style={{ animationDelay: `${i * 100}ms` }}
+                        className={cn(
+                          "group flex animate-fade-up flex-col rounded-2xl border bg-card p-5 transition-all duration-300 hover:border-primary/50 hover:shadow-[var(--shadow-gold)]",
+                          status === "correct"
+                            ? "border-chart-5/60"
+                            : status === "incorrect"
+                              ? "border-ember/60"
+                              : status === "partial" || e.active
+                                ? "border-sun"
+                                : "border-border",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-display text-3xl text-primary">{e.period}</p>
+                          <span
+                            className={cn(
+                              "size-2.5 shrink-0 rounded-full border border-primary transition-all",
+                              e.active && "animate-glow bg-primary",
+                            )}
+                          />
+                        </div>
+                        <p className="mt-1 text-xs font-medium tracking-wide text-nebula">
+                          {e.title}
+                        </p>
+                        <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">
+                          {e.text}
+                        </p>
+
+                        <div className="mt-4 space-y-2 border-t border-border/60 pt-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {(
+                              [
+                                ["correct", "Correct", "border-chart-5/70 bg-chart-5/15 text-chart-5"],
+                                ["partial", "Half Right", "border-sun bg-sun/15 text-foreground"],
+                                ["incorrect", "Incorrect", "border-ember/70 bg-ember/15 text-ember"],
+                              ] as const
+                            ).map(([val, label, activeCls]) => (
+                              <button
+                                key={val}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setCardStatus(i, val)}
+                                className={cn(
+                                  "cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                                  status === val
+                                    ? activeCls
+                                    : "border-border bg-secondary/40 text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                                )}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            disabled={busy}
+                            value={note}
+                            onChange={(ev) => setCardNote(i, ev.target.value)}
+                            placeholder="What actually happened? (e.g. job change, marriage, stayed home)"
+                            aria-label={`Actual event note for ${e.period}`}
+                            className="field w-full px-3 py-1.5 text-xs"
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
+
+                {parsedEvents.length > 0 && (
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-secondary/35 px-4 py-3">
+                    <p className="text-xs text-muted-foreground">
+                      {Object.values(eventFeedback).filter((f) => f.status || f.note.trim()).length}{" "}
+                      of {parsedEvents.length} period(s) reviewed
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {Object.keys(eventFeedback).length > 0 && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setEventFeedback({})}
+                          className="btn-ghost px-3 py-1.5 text-xs"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          busy ||
+                          Object.values(eventFeedback).every((f) => !f.status && !f.note.trim())
+                        }
+                        onClick={() => void handleVerifyEventsSubmit()}
+                        className="btn-gold px-4 py-2 text-xs"
+                      >
+                        <Sparkles className="size-3.5" />
+                        {busy ? "Rectifying…" : "Rectify & Regenerate Past Events"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleMatchMilestonesSubmit}
+                  className="mt-6 space-y-3 rounded-2xl border border-border bg-secondary/25 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="eyebrow">Real-Life Anchor</p>
+                      <h3 className="text-lg font-semibold">Check Your Actual Dated Milestones</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Enter real dates from your life (e.g. graduation, first job, marriage,
+                        move) to verify Dasha, Pratyantardasha &amp; Gochar transits directly.
+                      </p>
+                    </div>
+                    {milestones.length < 6 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setMilestones((prev) => [
+                            ...prev,
+                            { year_or_date: "", topic: "general", note: "" },
+                          ])
+                        }
+                        className="btn-ghost px-3 py-1.5 text-xs"
+                      >
+                        <Plus className="size-3.5" /> Add Row
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {milestones.map((m, idx) => (
+                      <div key={idx} className="grid gap-2 sm:grid-cols-[7.5rem_11rem_minmax(0,1fr)_auto]">
+                        <input
+                          type="text"
+                          disabled={busy}
+                          placeholder="YYYY or YYYY-MM"
+                          value={m.year_or_date}
+                          onChange={(ev) =>
+                            setMilestones((prev) =>
+                              prev.map((row, r) =>
+                                r === idx ? { ...row, year_or_date: ev.target.value } : row,
+                              ),
+                            )
+                          }
+                          aria-label={`Milestone year or date ${idx + 1}`}
+                          className="field px-2.5 py-1.5 text-xs"
+                        />
+                        <select
+                          disabled={busy}
+                          value={m.topic}
+                          onChange={(ev) =>
+                            setMilestones((prev) =>
+                              prev.map((row, r) =>
+                                r === idx
+                                  ? { ...row, topic: ev.target.value as MilestoneTopic }
+                                  : row,
+                              ),
+                            )
+                          }
+                          aria-label={`Milestone category ${idx + 1}`}
+                          className="field px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="education">Education / Degree</option>
+                          <option value="profession">Career / Job</option>
+                          <option value="marriage">Marriage / Partner</option>
+                          <option value="relocation">Relocation / Move</option>
+                          <option value="finance">Finance / Property</option>
+                          <option value="health">Health</option>
+                          <option value="general">Other</option>
+                        </select>
+                        <input
+                          type="text"
+                          disabled={busy}
+                          placeholder="e.g. Married in May 2026 / Joined IT job"
+                          value={m.note}
+                          onChange={(ev) =>
+                            setMilestones((prev) =>
+                              prev.map((row, r) =>
+                                r === idx ? { ...row, note: ev.target.value } : row,
+                              ),
+                            )
+                          }
+                          aria-label={`Milestone description ${idx + 1}`}
+                          className="field px-2.5 py-1.5 text-xs"
+                        />
+                        {milestones.length > 1 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setMilestones((prev) => prev.filter((_, r) => r !== idx))
+                            }
+                            aria-label={`Remove milestone ${idx + 1}`}
+                            className="btn-ghost px-2 py-1.5 text-xs"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button type="submit" disabled={busy} className="btn-gold px-4 py-2 text-xs">
+                      <Sparkles className="size-3.5" />
+                      {busy ? "Matching…" : "Match Chart to My Milestones"}
+                    </button>
+                  </div>
+                </form>
               </section>
             )}
 

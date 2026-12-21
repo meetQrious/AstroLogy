@@ -83,6 +83,7 @@ class KundaliSummary(BaseModel):
     testable_past_events: List[str]
     rectification_note: str
     generated_by: Literal["gemini", "builtin"]
+    fallback_reason: Optional[str] = None
 
 
 class KundaliSessionCreate(BaseModel):
@@ -97,6 +98,39 @@ class KundaliChatRequest(BaseModel):
 class KundaliShiftRequest(BaseModel):
     shift_minutes: int = Field(ge=-360, le=360)
     reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class PastEventFeedbackItem(BaseModel):
+    period: str = Field(min_length=1, max_length=120)
+    title: str = Field(default="", max_length=200)
+    predicted_text: str = Field(default="", max_length=1000)
+    status: Literal["correct", "partial", "incorrect"]
+    user_note: Optional[str] = Field(default=None, max_length=500)
+
+
+class KundaliVerifyEventsRequest(BaseModel):
+    events: List[PastEventFeedbackItem] = Field(min_length=1, max_length=8)
+
+
+MilestoneTopic = Literal[
+    "marriage",
+    "profession",
+    "education",
+    "relocation",
+    "finance",
+    "health",
+    "general",
+]
+
+
+class RealMilestoneItem(BaseModel):
+    year_or_date: str = Field(min_length=4, max_length=20)
+    topic: MilestoneTopic = "general"
+    note: str = Field(default="", max_length=300)
+
+
+class KundaliMatchMilestonesRequest(BaseModel):
+    milestones: List[RealMilestoneItem] = Field(min_length=1, max_length=8)
 
 
 class KundaliMessageResponse(BaseModel):

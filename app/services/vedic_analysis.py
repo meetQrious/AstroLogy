@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
-from datetime import date
-from typing import Dict, List, Optional, Tuple
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.schemas.kundali import (
     AntardashaPeriod,
@@ -10,6 +10,7 @@ from app.schemas.kundali import (
     MahadashaPeriod,
     PlanetPosition,
 )
+from app.services import kundali_service
 
 RASHI_LORDS: Dict[int, str] = {
     0: "Mars",
@@ -140,7 +141,8 @@ _TOPIC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "earning",
         "earnings",
         "savings",
-        "status",
+        "financial status",
+        "money status",
         "asset",
         "assets",
         "debt",
@@ -211,6 +213,54 @@ _TOPIC_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "profile details",
     ),
     "siblings": ("sibling", "brother", "sister", "parents", "mother", "father"),
+    "manglik": (
+        "manglik",
+        "mangal dosha",
+        "mangal dosh",
+        "kuja dosha",
+        "bhauma dosha",
+        "mars dosha",
+    ),
+    "spirituality": (
+        "spiritual",
+        "spirituality",
+        "moksha",
+        "meditation",
+        "religious",
+        "dharma",
+        "devotion",
+        "bhakti",
+        "enlightenment",
+        "intuition",
+        "intuitive",
+        "peace of mind",
+    ),
+    "yogas": (
+        "yoga",
+        "dosha",
+        "dosh",
+        "kaal sarp",
+        "kalsarp",
+        "sade sati",
+        "sadesati",
+        "gajakesari",
+        "budhaditya",
+        "raj yoga",
+        "raja yoga",
+        "pitra",
+    ),
+    "remedies": (
+        "remedy",
+        "remedies",
+        "gemstone",
+        "ratna",
+        "stone",
+        "mantra",
+        "puja",
+        "lucky color",
+        "lucky day",
+        "upay",
+    ),
     "personality": ("personality", "nature", "character", "appearance", "lagna"),
 }
 
@@ -342,6 +392,47 @@ _TOPIC_CONFIGS: Dict[str, TopicConfig] = {
             "Does the 3rd/11th house placement reflect your sibling equation?"
         ),
     ),
+    "manglik": TopicConfig(
+        label="Manglik (Mangal Dosha) Check",
+        primary_house=7,
+        secondary_houses=(1, 4, 8, 12),
+        karakas=("Mars", "Jupiter", "Venus"),
+        dasha_lords=("Mars", "Venus", "Jupiter"),
+        verification_question=(
+            "If your birth time shifts slightly earlier or later, does it match your "
+            "temperament and relationship experience?"
+        ),
+    ),
+    "spirituality": TopicConfig(
+        label="Spiritual Status & Inner Growth",
+        primary_house=12,
+        secondary_houses=(9, 8, 5),
+        karakas=("Ketu", "Jupiter", "Moon"),
+        dasha_lords=("Ketu", "Jupiter", "Moon", "Saturn"),
+        verification_question=(
+            "Does this spiritual inclination and inner mindset match your real life?"
+        ),
+    ),
+    "yogas": TopicConfig(
+        label="Key Yogas & Doshas",
+        primary_house=1,
+        secondary_houses=(4, 7, 9, 10),
+        karakas=("Jupiter", "Mercury", "Sun", "Saturn"),
+        dasha_lords=("Jupiter", "Mercury", "Venus", "Saturn"),
+        verification_question=(
+            "Do these yogas and strengths match the standout patterns in your life?"
+        ),
+    ),
+    "remedies": TopicConfig(
+        label="Favorable Colors, Days & Vedic Guidance",
+        primary_house=1,
+        secondary_houses=(5, 9),
+        karakas=("Jupiter", "Sun", "Moon"),
+        dasha_lords=("Jupiter", "Mercury", "Venus"),
+        verification_question=(
+            "Would you like to check how a time shift changes your Lagna and benefic lords?"
+        ),
+    ),
     "personality": TopicConfig(
         label="Core Temperament & Lagna",
         primary_house=1,
@@ -382,20 +473,26 @@ def is_timing_question(message: str) -> bool:
     return bool(extract_years(lower)) or any(p in lower for p in _TIMING_PHRASES)
 
 
+_EXTRA_ASPECT_OFFSETS: Dict[str, Tuple[int, ...]] = {
+    "Mars": (4, 8),
+    "Jupiter": (5, 9),
+    "Saturn": (3, 10),
+    "Rahu": (5, 9),
+    "Ketu": (5, 9),
+}
+
+
+def _houses_aspected_by(planet: PlanetPosition) -> List[int]:
+    """Return D1 houses 1..12 aspected by a planet under Parashari rules."""
+    offsets = (7,) + _EXTRA_ASPECT_OFFSETS.get(planet.name, ())
+    return [((planet.house - 1 + offset - 1) % 12) + 1 for offset in offsets]
+
+
 def compute_house_aspects(planets: List[PlanetPosition]) -> Dict[int, List[str]]:
     """Compute Parashari planetary aspects onto each house 1..12."""
     aspects: Dict[int, List[str]] = {h: [] for h in range(1, 13)}
-    extra_offsets: Dict[str, Tuple[int, ...]] = {
-        "Mars": (4, 8),
-        "Jupiter": (5, 9),
-        "Saturn": (3, 10),
-        "Rahu": (5, 9),
-        "Ketu": (5, 9),
-    }
     for p in planets:
-        offsets = (7,) + extra_offsets.get(p.name, ())
-        for offset in offsets:
-            target = ((p.house - 1 + offset - 1) % 12) + 1
+        for target in _houses_aspected_by(p):
             aspects[target].append(p.name)
     return aspects
 
@@ -489,13 +586,25 @@ def find_topic_timing_windows(
     topic: str,
     max_windows: int = 5,
     upcoming_only: bool = False,
+    lookback_years: int = 0,
 ) -> List[str]:
     """Find realistic Mahadasha/Antardasha windows activating a life topic."""
     cfg = _TOPIC_CONFIGS.get(topic, _TOPIC_CONFIGS["personality"])
     today = date.today()
     birth_year = chart.calculated_date.year
-    min_age = 20 if topic == "marriage" else 18 if topic in ("profession", "finance") else 10
+    min_age = (
+        20
+        if topic == "marriage"
+        else 14
+        if topic == "education"
+        else 18
+        if topic in ("profession", "finance")
+        else 10
+    )
     min_year = birth_year + min_age
+    if lookback_years > 0:
+        min_year = max(min_year, today.year - lookback_years)
+
     if upcoming_only:
         min_year = max(min_year, today.year)
         max_year = (
@@ -503,8 +612,12 @@ def find_topic_timing_windows(
             if topic == "marriage"
             else today.year + 15
         )
+    elif topic == "education":
+        max_year = birth_year + 30
+    elif topic == "marriage":
+        max_year = max(birth_year + 42, today.year + 10)
     else:
-        max_year = birth_year + (45 if topic == "marriage" else 65)
+        max_year = birth_year + 65
 
     scored_windows: List[Tuple[int, date, str]] = []
     for m in chart.mahadashas:
@@ -516,11 +629,13 @@ def find_topic_timing_windows(
                 continue
             a_score = _score_lord_for_topic(chart, a.lord, cfg)
             total = m_score + a_score
-            # Prefer near-term realistic windows over far-future periods
-            years_ahead = max(0, a.start_date.year - today.year)
-            nearness_bonus = 2 if years_ahead <= 6 else 1 if years_ahead <= 12 else 0
-            if a.is_current:
-                nearness_bonus += 1
+            # Prefer recent/active and near-term windows over far-future periods
+            dist_years = abs(a.start_date.year - today.year)
+            nearness_bonus = (
+                3 if dist_years <= 4 else 2 if dist_years <= 8 else 1 if dist_years <= 14 else 0
+            )
+            if a.is_current or a.start_date <= today <= a.end_date:
+                nearness_bonus += 2
             rank_score = total + nearness_bonus
             if total >= 3:
                 start_age = max(0, a.start_date.year - birth_year)
@@ -701,27 +816,36 @@ def _assess_education_stream(
     h4 = _find_house(chart.houses, 4)
     h5 = _find_house(chart.houses, 5)
     h9 = _find_house(chart.houses, 9)
+    lord4 = RASHI_LORDS[h4.rashi_index]
     lord5 = RASHI_LORDS[h5.rashi_index]
+    lord9 = RASHI_LORDS[h9.rashi_index]
+    lord4_pos = _find_planet(chart, lord4)
     lord5_pos = _find_planet(chart, lord5)
     mercury = _find_planet(chart, "Mercury")
     jupiter = _find_planet(chart, "Jupiter")
 
-    influencers: List[str] = [lord5]
+    planet_scores: Dict[str, int] = {}
+    for planet, pts in ((lord5, 4), (lord4, 4), (lord9, 2), ("Mercury", 3), ("Jupiter", 2)):
+        planet_scores[planet] = planet_scores.get(planet, 0) + pts
     for occ in h5.planets + h4.planets:
         clean = occ.rstrip("*")
-        if clean not in influencers:
-            influencers.append(clean)
+        boost = 2 if clean == "Sun" else 3
+        planet_scores[clean] = planet_scores.get(clean, 0) + boost
     for asp in aspects.get(5, []):
-        if asp not in influencers:
-            influencers.append(asp)
-    if "Mercury" not in influencers:
-        influencers.append("Mercury")
+        planet_scores[asp] = planet_scores.get(asp, 0) + 1
 
-    stream_ideas = [
-        _PLANET_EDUCATION_STREAMS[p]
-        for p in influencers[:2]
+    ranked_planets = [
+        p
+        for p, _ in sorted(planet_scores.items(), key=lambda x: (-x[1], x[0]))
         if p in _PLANET_EDUCATION_STREAMS
     ]
+    stream_ideas = [_PLANET_EDUCATION_STREAMS[p] for p in ranked_planets[:2]]
+
+    lord4_where = (
+        f"placed in House {lord4_pos.house} ({lord4_pos.rashi_name.split(' ')[0]})"
+        if lord4_pos
+        else ""
+    )
     lord5_where = (
         f"placed in House {lord5_pos.house} ({lord5_pos.rashi_name.split(' ')[0]})"
         if lord5_pos
@@ -748,10 +872,12 @@ def _assess_education_stream(
                 )
 
     result = [
+        f"• In Simple Words: Your chart strongest fits {stream_ideas[0]}"
+        + (f", with secondary alignment in {stream_ideas[1]}." if len(stream_ideas) > 1 else "."),
         f"• Likely Education Stream: {' / '.join(stream_ideas)}.",
-        f"• Academic Houses: 4th in {h4.rashi_name.split(' ')[0]}, "
-        f"5th in {h5.rashi_name.split(' ')[0]} (lord {lord5} {lord5_where}), "
-        f"9th (higher study) in {h9.rashi_name.split(' ')[0]}.",
+        f"• Academic Houses: 4th (school/foundation) in {h4.rashi_name.split(' ')[0]} "
+        f"(lord {lord4} {lord4_where}), 5th (degree/intellect) in {h5.rashi_name.split(' ')[0]} "
+        f"(lord {lord5} {lord5_where}), 9th (higher study) in {h9.rashi_name.split(' ')[0]}.",
         f"• Intellect Karakas: {merc_note}; {jup_note}.",
     ]
     if study_windows:
@@ -798,9 +924,12 @@ def _assess_marriage_type(
     if "Mars" in h7_clean and "Venus" in h7_clean:
         love_score += 1
         love_reasons.append("Venus-Mars link in the 7th")
-    if any(p.rstrip("*") in ("Venus", "Rahu") for p in d9_7th.planets):
+    d9_love_planets = [
+        p.rstrip("*") for p in d9_7th.planets if p.rstrip("*") in ("Venus", "Rahu")
+    ]
+    if d9_love_planets:
         love_score += 1
-        love_reasons.append("Venus/Rahu in D9 7th house")
+        love_reasons.append(f"{'/'.join(d9_love_planets)} in D9 7th house")
 
     if lord7_pos and lord7_pos.house in (2, 4, 9):
         arranged_score += 2
@@ -815,15 +944,44 @@ def _assess_marriage_type(
         arranged_score += 1
         arranged_reasons.append(f"7th lord {lord7} occupies its own 7th house")
 
-    if love_score >= arranged_score + 2:
-        verdict = "Love / Self-Choice Marriage (strong indicators)"
-    elif arranged_score >= love_score + 2:
-        verdict = "Arranged / Family-Guided Marriage (strong indicators)"
-    else:
-        verdict = "Semi-Arranged / Love-cum-Arranged (mixed indicators)"
+    d9_7th_lord = RASHI_LORDS[d9_7th.rashi_index]
+    d9_5th = _find_house(chart.navamsa_houses, 5)
+    d9_7th_lord_pos = next(
+        (
+            h.house_number
+            for h in chart.navamsa_houses
+            if any(p.rstrip("*") == d9_7th_lord for p in h.planets)
+        ),
+        None,
+    )
+    if d9_7th_lord_pos in (5, 11) or any(
+        p.rstrip("*") == d9_7th_lord for p in d9_5th.planets
+    ):
+        love_score += 1
+        love_reasons.append(f"D9 7th lord {d9_7th_lord} connects with love/gains houses")
+    elif d9_7th_lord_pos in (2, 4, 9):
+        arranged_score += 1
+        arranged_reasons.append(f"D9 7th lord {d9_7th_lord} links to family/tradition")
 
-    reasons = love_reasons + arranged_reasons
-    reason_text = "; ".join(reasons[:4]) if reasons else "balanced 5th/7th/9th placements"
+    h9_lord = RASHI_LORDS[_find_house(chart.houses, 9).rashi_index]
+    h9_lord_pos = _find_planet(chart, h9_lord)
+    if h9_lord_pos and h9_lord_pos.house == 7:
+        arranged_score += 1
+        arranged_reasons.append(f"9th lord {h9_lord} sits in House 7")
+
+    is_love = (love_score, len(love_reasons)) > (arranged_score, len(arranged_reasons))
+    if is_love:
+        verdict = "Love Marriage"
+        primary_reasons = love_reasons or arranged_reasons
+    else:
+        verdict = "Arranged Marriage"
+        primary_reasons = arranged_reasons or love_reasons
+
+    reason_text = (
+        "; ".join(primary_reasons[:3])
+        if primary_reasons
+        else "5th, 7th, and 9th house placements"
+    )
     return verdict, reason_text
 
 
@@ -1226,6 +1384,481 @@ def analyze_planet_or_house(chart: KundaliChartData, message: str) -> Optional[s
     return None
 
 
+def _assess_profession_plain(
+    chart: KundaliChartData,
+    aspects: Dict[int, List[str]],
+) -> List[str]:
+    h10 = _find_house(chart.houses, 10)
+    lord10 = RASHI_LORDS[h10.rashi_index]
+    lord10_pos = _find_planet(chart, lord10)
+    occupants = [p.rstrip("*") for p in h10.planets]
+    aspecting = aspects.get(10, [])
+
+    conj_with_10th_lord: List[str] = []
+    if lord10_pos:
+        conj_with_10th_lord = [
+            p.rstrip("*")
+            for p in _find_house(chart.houses, lord10_pos.house).planets
+            if p.rstrip("*") != lord10
+        ]
+
+    sign_trait = _SIGN_PROFESSION_TRAITS.get(h10.rashi_index, "")
+    lord_flavor = _PLANET_CAREER_FLAVOR.get(lord10, "")
+    extra_flavors = [
+        _PLANET_CAREER_FLAVOR[p]
+        for p in (occupants + conj_with_10th_lord)[:2]
+        if p in _PLANET_CAREER_FLAVOR
+    ]
+    blend_text = (
+        f" Combined influence from {', '.join(occupants + conj_with_10th_lord[:2])} adds "
+        f"{' and '.join(extra_flavors)}."
+        if extra_flavors
+        else ""
+    )
+
+    h6 = _find_house(chart.houses, 6)
+    h7 = _find_house(chart.houses, 7)
+    h11 = _find_house(chart.houses, 11)
+    job_score = len(h6.planets) + (1 if lord10_pos and lord10_pos.house in (6, 10, 2) else 0)
+    biz_score = len(h7.planets) + len(h11.planets) + (
+        1 if lord10_pos and lord10_pos.house in (3, 7, 11, 9) else 0
+    )
+    if "Rahu" in occupants or "Ketu" in occupants:
+        biz_score += 1
+    mode_hint = (
+        "Business, consulting, or independent leadership roles suit you strongly alongside growth."
+        if biz_score >= job_score + 2
+        else "Structured salaried/corporate or specialized roles suit you best, with scope for "
+        "consulting later."
+        if job_score >= biz_score + 2
+        else "Both structured career growth and independent consulting/business can work well."
+    )
+
+    dasha_note = _active_dasha_note(
+        chart, (10, 6, 2, 11), ("Saturn", "Sun", "Mercury"), "Profession & Career"
+    )
+    karaka_notes = []
+    for k in ("Saturn", "Sun", "Mercury"):
+        kp = _find_planet(chart, k)
+        if kp:
+            karaka_notes.append(f"{k} in House {kp.house} ({kp.rashi_name.split(' ')[0]})")
+
+    lines = [
+        f"• In Simple Words: Your chart naturally fits {sign_trait}, leaning toward "
+        f"{lord_flavor}.{blend_text} {mode_hint} {dasha_note}".strip(),
+        f"• Career Indication: House 10 in {h10.rashi_name} (led by {lord10} in House "
+        f"{lord10_pos.house if lord10_pos else '?'}"
+        + (f" with {', '.join(conj_with_10th_lord)}" if conj_with_10th_lord else "")
+        + f"; planets in 10th: {', '.join(h10.planets) if h10.planets else 'None'}; "
+        f"aspects: {', '.join(aspecting) if aspecting else 'none'}). "
+        f"Key indicators: {', '.join(karaka_notes)}.",
+    ]
+    prof_windows = find_topic_timing_windows(
+        chart, "profession", max_windows=4, lookback_years=5
+    )
+    if prof_windows:
+        lines.append("• Key Career Timing Windows:")
+        for w in prof_windows:
+            lines.append(f"  - {w}")
+    return lines
+
+
+def _assess_manglik_plain(
+    chart: KundaliChartData,
+    aspects: Dict[int, List[str]],
+) -> List[str]:
+    mars = _find_planet(chart, "Mars")
+    moon = _find_planet(chart, "Moon")
+    venus = _find_planet(chart, "Venus")
+    jupiter = _find_planet(chart, "Jupiter")
+    if not mars:
+        return ["• In Simple Words: Mars position could not be read."]
+
+    dosha_houses = {1, 2, 4, 7, 8, 12}
+    lagna_mars_h = mars.house
+    moon_mars_h = ((mars.rashi_index - moon.rashi_index) % 12) + 1 if moon else None
+    venus_mars_h = ((mars.rashi_index - venus.rashi_index) % 12) + 1 if venus else None
+
+    from_lagna = lagna_mars_h in dosha_houses
+    from_moon = moon_mars_h in dosha_houses if moon_mars_h is not None else False
+    from_venus = venus_mars_h in dosha_houses if venus_mars_h is not None else False
+
+    cancellations: List[str] = []
+    if _planet_dignity_label("Mars", mars.rashi_index) in ("own sign", "exalted"):
+        cancellations.append(f"Mars is in {mars.rashi_name} (strong dignity)")
+    elif mars.rashi_index in (8, 11):
+        cancellations.append(f"Mars is in Jupiter's sign {mars.rashi_name}")
+    if jupiter and (jupiter.house == mars.house or "Jupiter" in aspects.get(mars.house, [])):
+        cancellations.append("Jupiter aspects or joins Mars, softening intensity")
+    if "Jupiter" in aspects.get(7, []) or "Jupiter" in [
+        p.rstrip("*") for p in _find_house(chart.houses, 7).planets
+    ]:
+        cancellations.append("Jupiter protects the 7th house")
+
+    if not from_lagna and not from_moon:
+        status = "Not Manglik (No Mangal Dosha)"
+        meaning = (
+            f"Mars sits in House {lagna_mars_h} from Lagna"
+            + (f" and House {moon_mars_h} from Moon" if moon_mars_h else "")
+            + ", so classical Mangal Dosha is not formed from either Lagna or Moon."
+        )
+    elif from_lagna and cancellations:
+        status = "Mild / Cancelled Mangal Dosha (Low Impact)"
+        meaning = (
+            f"Mars sits in House {lagna_mars_h} from Lagna"
+            + (f" (House {moon_mars_h} from Moon)" if moon_mars_h else "")
+            + ", which technically triggers Mangal Dosha, but it is largely neutralized because "
+            + " and ".join(cancellations[:2])
+            + "."
+        )
+    elif from_lagna:
+        status = "Manglik (Mangal Dosha Present)"
+        meaning = (
+            f"Mars is in House {lagna_mars_h} from Lagna"
+            + (f" and House {moon_mars_h} from Moon" if moon_mars_h else "")
+            + ". This brings strong passion and directness in marriage, best balanced by patience "
+            "and matching partner charts."
+        )
+    else:
+        status = "Partial / Chandra-Manglik Only (Very Mild)"
+        meaning = (
+            f"Mars is in House {lagna_mars_h} from Lagna (safe), though House {moon_mars_h} from "
+            "Moon creates only a mild emotional Mars influence."
+        )
+
+    venus_note = (
+        f" House {venus_mars_h} from Venus."
+        if venus_mars_h is not None and from_venus
+        else ""
+    )
+    return [
+        f"• In Simple Words: {status}. {meaning}{venus_note}",
+        f"• Mars Placement: Mars in House {mars.house} ({mars.rashi_name} at "
+        f"{mars.degree_formatted}, D9 {mars.navamsa_rashi_name}"
+        f"{', retrograde' if mars.retrograde else ''}).",
+    ]
+
+
+def _assess_spirituality_plain(
+    chart: KundaliChartData,
+    aspects: Dict[int, List[str]],
+) -> List[str]:
+    h5 = _find_house(chart.houses, 5)
+    h8 = _find_house(chart.houses, 8)
+    h9 = _find_house(chart.houses, 9)
+    h12 = _find_house(chart.houses, 12)
+    ketu = _find_planet(chart, "Ketu")
+    jupiter = _find_planet(chart, "Jupiter")
+    moon = _find_planet(chart, "Moon")
+    lord9 = RASHI_LORDS[h9.rashi_index]
+    lord12 = RASHI_LORDS[h12.rashi_index]
+    lord9_pos = _find_planet(chart, lord9)
+    lord12_pos = _find_planet(chart, lord12)
+
+    signals: List[str] = []
+    if ketu and ketu.house in (1, 4, 5, 8, 9, 12):
+        signals.append(f"Ketu in House {ketu.house} deepens inner detachment and intuition")
+    if jupiter and (
+        jupiter.house in (1, 4, 5, 9, 12)
+        or "Jupiter" in aspects.get(9, [])
+        or "Jupiter" in aspects.get(12, [])
+    ):
+        signals.append(f"Jupiter in House {jupiter.house} supports dharmic wisdom and faith")
+    if h9.planets or h12.planets or h8.planets:
+        active_h = [str(n) for n, h in ((9, h9), (12, h12), (8, h8)) if h.planets]
+        signals.append(f"active placements in House {' & '.join(active_h)}")
+    if moon and moon.house in (4, 8, 9, 12):
+        signals.append(f"Moon in House {moon.house} adds meditative and emotional depth")
+
+    style = (
+        "strong contemplative, intuitive, and inward spiritual depth"
+        if len(signals) >= 2
+        else "practical ethics and steady faith that grows noticeably with maturity"
+    )
+    dasha_note = _active_dasha_note(
+        chart, (5, 8, 9, 12), ("Ketu", "Jupiter", "Moon"), "Spiritual Growth"
+    )
+    reason = "; ".join(signals[:3]) if signals else "steady 9th and 12th house rulers"
+    return [
+        f"• In Simple Words: Your chart shows {style} ({reason}). {dasha_note}".strip(),
+        f"• Spiritual Path Style: 5th house ({h5.rashi_name.split(' ')[0]}) reflects "
+        f"mantra/bhakti, 9th ({h9.rashi_name.split(' ')[0]}, lord {lord9} in "
+        f"H{lord9_pos.house if lord9_pos else '?'}) reflects dharma/mentorship, and 12th "
+        f"({h12.rashi_name.split(' ')[0]}, lord {lord12} in "
+        f"H{lord12_pos.house if lord12_pos else '?'}) reflects meditation & moksha.",
+        f"• Key Indicators: Ketu in House {ketu.house if ketu else '?'} "
+        f"({ketu.rashi_name.split(' ')[0] if ketu else '?'}); "
+        f"Jupiter in House {jupiter.house if jupiter else '?'}; "
+        f"Moon in House {moon.house if moon else '?'}.",
+    ]
+
+
+def _assess_yogas_plain(
+    chart: KundaliChartData,
+    aspects: Dict[int, List[str]],
+) -> List[str]:
+    found: List[str] = []
+    sun = _find_planet(chart, "Sun")
+    moon = _find_planet(chart, "Moon")
+    mars = _find_planet(chart, "Mars")
+    mercury = _find_planet(chart, "Mercury")
+    jupiter = _find_planet(chart, "Jupiter")
+    venus = _find_planet(chart, "Venus")
+    saturn = _find_planet(chart, "Saturn")
+    rahu = _find_planet(chart, "Rahu")
+
+    if sun and mercury and sun.house == mercury.house:
+        found.append(
+            f"Budhaditya Yoga (Sun + Mercury in House {sun.house}): sharp intellect & communication"
+        )
+    if jupiter and moon and (((jupiter.rashi_index - moon.rashi_index) % 12) + 1) in (1, 4, 7, 10):
+        found.append(
+            "Gajakesari Yoga (Jupiter in Kendra from Moon): wisdom, respect, and resilience"
+        )
+
+    h9 = _find_house(chart.houses, 9)
+    h10 = _find_house(chart.houses, 10)
+    lord9 = RASHI_LORDS[h9.rashi_index]
+    lord10 = RASHI_LORDS[h10.rashi_index]
+    l9_pos = _find_planet(chart, lord9)
+    l10_pos = _find_planet(chart, lord10)
+    if l9_pos and l10_pos and (
+        l9_pos.house == l10_pos.house
+        or (l9_pos.house == 10 and l10_pos.house == 9)
+    ):
+        found.append(
+            f"Dharma-Karmadhipati Raj Yoga ({lord9} & {lord10}): "
+            "strong career rise linked with fortune"
+        )
+
+    mahapurusha_names = {
+        "Mars": "Ruchaka",
+        "Mercury": "Bhadra",
+        "Jupiter": "Hamsa",
+        "Venus": "Malavya",
+        "Saturn": "Sasha",
+    }
+    for p in (mars, mercury, jupiter, venus, saturn):
+        if p and p.house in (1, 4, 7, 10):
+            dig = _planet_dignity_label(p.name, p.rashi_index)
+            if dig in ("own sign", "exalted"):
+                found.append(
+                    f"{mahapurusha_names[p.name]} Mahapurusha Yoga "
+                    f"({p.name} {dig} in House {p.house})"
+                )
+
+    kaal_sarp = False
+    if rahu:
+        seven = [p for p in (sun, moon, mars, mercury, jupiter, venus, saturn) if p]
+        arcs = [((p.longitude - rahu.longitude) % 360.0) for p in seven]
+        if all(0.0 <= a <= 180.0 for a in arcs) or all(180.0 <= a <= 360.0 for a in arcs):
+            kaal_sarp = True
+
+    manglik_lines = _assess_manglik_plain(chart, aspects)
+    manglik_status = manglik_lines[0].replace("• In Simple Words: ", "")
+    kaal_sarp_text = (
+        "Kaal Sarp pattern is present (all 7 planets lie between Rahu and Ketu)"
+        if kaal_sarp
+        else "No Kaal Sarp Dosha"
+    )
+
+    lines = [
+        "• In Simple Words: "
+        + (
+            f"Your chart forms {len(found)} notable Vedic Yoga(s): " + "; ".join(found[:3]) + "."
+            if found
+            else "Your chart works through balanced planetary placements "
+            "rather than one dominant Raj Yoga."
+        ),
+        f"• Kaal Sarp Check: {kaal_sarp_text}.",
+        f"• Manglik Check: {manglik_status}",
+    ]
+    for yoga in found:
+        lines.append(f"  - {yoga}")
+    return lines
+
+
+def _assess_remedies_plain(chart: KundaliChartData) -> List[str]:
+    h1 = _find_house(chart.houses, 1)
+    h5 = _find_house(chart.houses, 5)
+    h9 = _find_house(chart.houses, 9)
+    l1 = RASHI_LORDS[h1.rashi_index]
+    l5 = RASHI_LORDS[h5.rashi_index]
+    l9 = RASHI_LORDS[h9.rashi_index]
+
+    remedy_map: Dict[str, Tuple[str, str, str]] = {
+        "Sun": ("Sunday", "Ruby / Warm Gold & Saffron", "morning Sun gratitude / Gayatri"),
+        "Moon": ("Monday", "Pearl / White & Silver", "calm breathwork & Moon mindfulness"),
+        "Mars": (
+            "Tuesday",
+            "Red Coral / Red & Terracotta",
+            "disciplined physical activity & Hanuman Chalisa",
+        ),
+        "Mercury": (
+            "Wednesday",
+            "Emerald / Green",
+            "learning, journaling, & Vishnu Sahasranama",
+        ),
+        "Jupiter": (
+            "Thursday",
+            "Yellow Sapphire / Yellow & Mustard",
+            "mentorship, charity, & Guru mantra",
+        ),
+        "Venus": (
+            "Friday",
+            "Diamond or White Sapphire / Cream & Pastel",
+            "gratitude, cleanliness, & creative arts",
+        ),
+        "Saturn": (
+            "Saturday",
+            "Blue Sapphire (only after chart check) / Navy & Dark Blue",
+            "consistent service & patience",
+        ),
+    }
+    day, stone_color, practice = remedy_map.get(l1, ("Thursday", "Yellow / White", "mindfulness"))
+    return [
+        f"• In Simple Words: Your Lagna lord is {l1}, 5th lord is {l5}, and 9th lord is {l9}. "
+        f"Strengthening {l1} and {l9} supports confidence, clarity, and luck.",
+        f"• Favorable Day & Colors: {day} ({stone_color}).",
+        f"• Practical Vedic Practice: Focus on {practice}. "
+        "(Always verify birth time before wearing strong gemstones.)",
+    ]
+
+
+def answer_any_kundali_question(
+    chart: KundaliChartData,
+    message: str,
+    profile_name: str = "Native",
+) -> str:
+    """Answer open-ended user questions grounded in the current Kundali's houses and Dashas."""
+    lower = message.lower()
+    aspects = compute_house_aspects(chart.planets)
+
+    alias_houses: List[Tuple[Tuple[str, ...], int, str]] = [
+        (
+            ("father", "dad", "luck", "fortune", "bhagya", "guru", "mentor"),
+            9,
+            "Father, Fortune & Guidance",
+        ),
+        (
+            ("mother", "mom", "vehicle", "car", "home", "peace", "comfort"),
+            4,
+            "Mother, Home & Comforts",
+        ),
+        (
+            (
+                "enemy",
+                "enemies",
+                "court",
+                "legal",
+                "case",
+                "litigation",
+                "debt",
+                "loan",
+                "competit",
+            ),
+            6,
+            "Competition, Legal & Debts",
+        ),
+        (
+            ("friend", "friends", "network", "wish", "desire", "social"),
+            11,
+            "Network, Gains & Wishes",
+        ),
+        (
+            ("secret", "longevity", "research", "occult", "inheritance", "insurance", "sudden"),
+            8,
+            "Research, Longevity & Sudden Shifts",
+        ),
+        (
+            ("fame", "reputation", "image", "respect", "ego", "confidence"),
+            10,
+            "Reputation & Public Standing",
+        ),
+        (("speech", "voice", "food", "eyes", "family values"), 2, "Family, Speech & Values"),
+    ]
+    for keywords, h_num, label in alias_houses:
+        if any(k in lower for k in keywords):
+            h_info = _find_house(chart.houses, h_num)
+            lord = RASHI_LORDS[h_info.rashi_index]
+            lord_pos = _find_planet(chart, lord)
+            occ = ", ".join(h_info.planets) if h_info.planets else "None"
+            asp = ", ".join(aspects.get(h_num, [])) or "none"
+            dasha_note = _active_dasha_note(chart, (h_num,), (lord,), label)
+            return (
+                f"{label} ({chart.lagna.rashi_name} Lagna Chart)\n"
+                f"• In Simple Words: Governed by House {h_num} in {h_info.rashi_name}, "
+                f"guided by {lord} sitting in House {lord_pos.house if lord_pos else '?'} "
+                f"({lord_pos.rashi_name if lord_pos else '?'}). {dasha_note}\n"
+                f"• Chart Details: Planets in House {h_num}: {occ}; "
+                f"Aspects on House {h_num}: {asp}."
+            )
+
+    strength_keys = (
+        "strongest",
+        "best planet",
+        "weakest",
+        "powerful planet",
+        "benefic",
+        "malefic",
+    )
+    if any(k in lower for k in strength_keys):
+        strong = [
+            f"{p.name} ({_planet_dignity_label(p.name, p.rashi_index)} in House {p.house})"
+            for p in chart.planets
+            if _planet_dignity_label(p.name, p.rashi_index) in ("exalted", "own sign")
+        ]
+        kendra = [
+            f"{p.name} in House {p.house}"
+            for p in chart.planets
+            if p.house in (1, 4, 7, 10)
+        ]
+        return (
+            f"Planetary Strength for {profile_name} ({chart.lagna.rashi_name} Lagna)\n"
+            "• In Simple Words: "
+            + (
+                f"Your standout dignified placements are {', '.join(strong)}. "
+                if strong
+                else "Your chart strength comes from Kendra/Trikona house balance "
+                "rather than extreme exaltations. "
+            )
+            + (
+                f"Planets in angular Kendra houses (1/4/7/10): {', '.join(kendra)}."
+                if kendra
+                else ""
+            )
+        )
+
+    moon = _find_planet(chart, "Moon")
+    active_maha = next((m for m in chart.mahadashas if m.is_current), None)
+    active_antar = (
+        next((a for a in active_maha.antardashas if a.is_current), None)
+        if active_maha
+        else None
+    )
+    lord1 = RASHI_LORDS[chart.lagna.rashi_index]
+    lord1_pos = _find_planet(chart, lord1)
+    dasha_text = (
+        f"{active_maha.lord} Mahadasha"
+        + (f" / {active_antar.lord} Antardasha" if active_antar else "")
+        if active_maha
+        else "current planetary cycle"
+    )
+    antar_lord = active_antar.lord if active_antar else lord1
+    return (
+        f"Kundali Reading for {profile_name} ({chart.lagna.rashi_name} Lagna)\n"
+        f"• In Simple Words: Based on your current {chart.lagna.rashi_name} Lagna "
+        f"(lord {lord1} in House {lord1_pos.house if lord1_pos else '?'}), "
+        f"Moon in {moon.rashi_name if moon else '?'} "
+        f"(House {moon.house if moon else '?'}), and active {dasha_text}, "
+        f"your chart leans toward practical steady progress in the areas ruled by "
+        f"{lord1} and {antar_lord}.\n"
+        "• Tip: You can ask specifically about Manglik status, spiritual growth, "
+        "yogas/doshas, marriage (love/arranged & years), profession, education stream, "
+        "finances, health, or any year (e.g. 2026)."
+    )
+
+
 def analyze_topic_from_chart(
     chart: KundaliChartData,
     topic: str,
@@ -1239,8 +1872,6 @@ def analyze_topic_from_chart(
     h_info = _find_house(chart.houses, cfg.primary_house)
     lord_name = RASHI_LORDS[h_info.rashi_index]
     lord_pos = _find_planet(chart, lord_name)
-    occupants = h_info.planets or ["None"]
-    aspecting = aspects.get(cfg.primary_house, [])
 
     lines: List[str] = [f"{cfg.label} ({chart.lagna.rashi_name} Lagna Chart)"]
 
@@ -1261,26 +1892,15 @@ def analyze_topic_from_chart(
     elif topic == "personality":
         lines.extend(_assess_personality_plain(chart))
     elif topic == "profession":
-        sign_trait = _SIGN_PROFESSION_TRAITS.get(h_info.rashi_index, "")
-        karaka_notes = []
-        for k in cfg.karakas:
-            kp = _find_planet(chart, k)
-            if kp:
-                karaka_notes.append(f"{k} in House {kp.house} ({kp.rashi_name.split(' ')[0]})")
-        lord_flavor = _PLANET_CAREER_FLAVOR.get(lord_name, "")
-        dasha_note = _active_dasha_note(
-            chart, (10, 6, 2, 11), cfg.karakas, "Profession & Career"
-        )
-        lines.append(
-            f"• In Simple Words: Your chart naturally fits {sign_trait}, leaning toward "
-            f"{lord_flavor}. {dasha_note}".strip()
-        )
-        lines.append(
-            f"• Career Indication: House 10 in {h_info.rashi_name} (led by {lord_name} in House "
-            f"{lord_pos.house if lord_pos else '?'}; planets here: {', '.join(occupants)}; "
-            f"aspects: {', '.join(aspecting) if aspecting else 'none'}). "
-            f"Key indicators: {', '.join(karaka_notes)}."
-        )
+        lines.extend(_assess_profession_plain(chart, aspects))
+    elif topic == "manglik":
+        lines.extend(_assess_manglik_plain(chart, aspects))
+    elif topic == "spirituality":
+        lines.extend(_assess_spirituality_plain(chart, aspects))
+    elif topic == "yogas":
+        lines.extend(_assess_yogas_plain(chart, aspects))
+    elif topic == "remedies":
+        lines.extend(_assess_remedies_plain(chart))
     elif topic == "marriage":
         sign_trait = _SIGN_MARRIAGE_TRAITS.get(h_info.rashi_index, "")
         d9_7th = _find_house(chart.navamsa_houses, 7)
@@ -1301,7 +1921,7 @@ def analyze_topic_from_chart(
         )
         verdict, reason_text = _assess_marriage_type(chart, aspects)
         marriage_windows = find_topic_timing_windows(
-            chart, "marriage", max_windows=4, upcoming_only=True
+            chart, "marriage", max_windows=4, upcoming_only=False, lookback_years=5
         )
         if not marriage_windows:
             marriage_windows = find_topic_timing_windows(chart, "marriage", max_windows=4)
@@ -1310,9 +1930,9 @@ def analyze_topic_from_chart(
         if marriage_windows:
             top_window = marriage_windows[0].split(":")[0]
             timing_lead = (
-                f"Your strongest upcoming marriage window is {top_window}"
+                f"Your key marriage windows include {top_window}"
                 + (
-                    f" (with {marriage_windows[1].split(':')[0]} as the next strong phase)"
+                    f" and {marriage_windows[1].split(':')[0]}"
                     if len(marriage_windows) > 1
                     else ""
                 )
@@ -1346,7 +1966,16 @@ def analyze_topic_from_chart(
     elif topic == "education":
         lines.extend(_assess_education_stream(chart, aspects))
 
-    if include_timing_windows and topic not in ("marriage", "finance", "children", "birth_info"):
+    if include_timing_windows and topic not in (
+        "marriage",
+        "profession",
+        "finance",
+        "children",
+        "birth_info",
+        "manglik",
+        "yogas",
+        "remedies",
+    ):
         windows = find_topic_timing_windows(chart, topic, max_windows=4)
         if windows:
             lines.append(f"• Strongest {cfg.label} Windows:")
@@ -1436,31 +2065,69 @@ _CONJUNCTION_SIGNATURES: Dict[frozenset[str], str] = {
 
 _LORDSHIP_PLACEMENT_PATTERNS: Dict[Tuple[int, int], str] = {
     (1, 4): "personal direction tightly anchored to home, mother, or living setup",
+    (1, 5): "creative or academic initiatives tied closely to personal expression",
+    (1, 7): "personal focus shifting toward close partnerships and mutual commitments",
     (1, 8): "personal turning points triggered by sudden change or deep private research",
+    (1, 9): "widening your worldview through mentors, study, or long-distance journeys",
     (1, 10): "identity closely tied to public role, reputation, and career output",
+    (1, 11): "building momentum around ambitious personal goals and wider networks",
     (1, 12): "a pull toward living away from birthplace, solitude, or distant places",
+    (2, 1): "taking personal ownership of family finances or building steady earnings",
+    (2, 4): "channeling savings or family resources into home, property, or comfort",
+    (2, 7): "financial decisions increasingly intertwined with partnerships or family",
     (2, 8): "unexpected swings in savings, shared money, or family financial surprises",
+    (2, 10): "income and family resources rising directly through career output",
     (2, 11): "earnings and family finances reinforcing each other directly",
     (2, 12): "household or personal spending rising faster than expected",
     (3, 8): "sudden shifts in skills, short travel, sibling matters, or physical/routine resets",
+    (4, 1): "major personal decisions revolving around home base, mother, or inner peace",
+    (4, 2): "investments in family comfort, home setup, or household resources",
+    (4, 5): "strong comfort in study, creative pursuits, or joyful learning",
     (4, 7): "home, comfort, or study/vehicle plans linked closely with close partners or family",
     (4, 9): "home/living situation connected with long travel, mentors, or higher study",
+    (4, 10): "balancing home responsibilities directly alongside work ambitions",
+    (4, 11): "gains around property, vehicles, or a supportive circle of acquaintances",
     (4, 12): "moving away from birthplace or feeling restless in your domestic base",
+    (5, 1): "self-directed learning, creative ideas, or following personal passion",
+    (5, 4): "focused study, exams, or creative growth rooted close to home",
+    (5, 7): "romantic attraction or heartfelt choices influencing close relationships",
     (5, 8): "intense deep study/research or sudden changes in creative plans",
+    (5, 9): "higher education, specialized mentorship, or fortunate creative breaks",
+    (5, 10): "turning specialized study, intelligence, or creativity into career growth",
     (5, 11): "creative or intellectual efforts turning into tangible recognition or gains",
     (6, 7): "balancing daily work/routine stress or disagreements within close partnerships",
+    (7, 1): "identity and daily life deeply shaped by a key partnership",
+    (7, 2): "marriage or serious partnership connecting directly with family integration",
     (7, 4): "relationship/partnership decisions tied closely to family approval or home move",
     (7, 5): "self-chosen romantic/creative bonding rather than purely formal arrangements",
+    (7, 9): "fortunate partnership support, shared values, or ceremonial milestones",
+    (7, 10): "partnerships or marriage aligning closely with career status and public life",
     (7, 11): "partnerships or collaborations growing out of friends and social circles",
     (7, 12): "private, long-distance, or cross-background partnership dynamics",
+    (9, 1): "strong personal conviction, long travel, or guidance reshaping your direction",
+    (9, 4): "long-distance travel, mentors, or higher study reshaping home life",
+    (9, 5): "academic breakthroughs, higher learning, or encouraging mentor backing",
     (9, 7): "higher study, long travel, or mentors connected with key partnerships",
     (9, 8): "questioning inherited beliefs, sudden travel changes, or father-side shifts",
+    (9, 10): "mentors, ethics, or higher qualifications lifting career growth",
+    (9, 11): "fortunate timing turning long-term plans and guidance into real gains",
+    (10, 1): "career visibility, leadership duties, or carving out an independent role",
+    (10, 2): "professional progress translating into stronger income and security",
     (10, 4): "work/ambition tied directly to home, property, or family environment",
+    (10, 5): "work built around strategy, design, analysis, or creative problem-solving",
     (10, 6): "work progress coming through daily grind, competition, or handling disputes",
+    (10, 7): "career growth through client work, collaborations, or key partnerships",
     (10, 8): "sudden career/direction pivot or behind-the-scenes investigative/technical work",
     (10, 9): "career/direction shaped by mentors, specialization, or long-distance links",
+    (10, 11): "career milestones bringing raises, recognition, and stronger income",
     (10, 12): "work connected with distant cities, foreign/MNC teams, or behind-the-scenes roles",
+    (11, 1): "personal initiative opening doors to supportive networks and gains",
     (11, 3): "gains and income tied directly to self-driven effort, media, or communication",
+    (11, 4): "friendships and income supporting home upgrades or comfort",
+    (11, 5): "social circles or creative efforts leading to rewarding outcomes",
+    (11, 7): "supportive gains and milestones emerging through partnerships",
+    (11, 9): "long-term ambitions supported by mentors, travel, or timely luck",
+    (11, 10): "income, promotions, or professional rewards maturing through visible work",
     (12, 3): "effort/communication directed toward distant places, travel, or independent projects",
 }
 
@@ -1500,6 +2167,86 @@ _PLANET_EVENT_FLAVOR: Dict[str, str] = {
     "Rahu": "unconventional breakthroughs or sudden shifts",
     "Ketu": "detachment, relocation away from roots, or niche focus",
 }
+
+
+_VIMSHOTTARI_ORDER: Tuple[str, ...] = (
+    "Ketu",
+    "Venus",
+    "Sun",
+    "Moon",
+    "Mars",
+    "Rahu",
+    "Jupiter",
+    "Saturn",
+    "Mercury",
+)
+
+_NAKSHATRA_LORDS: Dict[str, str] = {
+    name: _VIMSHOTTARI_ORDER[idx % 9] for idx, name in enumerate(kundali_service.NAKSHATRAS)
+}
+
+
+_VIMSHOTTARI_YEARS: Dict[str, float] = {
+    "Ketu": 7.0,
+    "Venus": 20.0,
+    "Sun": 6.0,
+    "Moon": 10.0,
+    "Mars": 7.0,
+    "Rahu": 18.0,
+    "Jupiter": 16.0,
+    "Saturn": 19.0,
+    "Mercury": 17.0,
+}
+
+
+@dataclass(frozen=True)
+class GocharActivations:
+    jupiter_house: int
+    saturn_house: int
+    jupiter_active: set[int]
+    saturn_active: set[int]
+    double_transit: List[int]
+
+
+def compute_gochar_activations(chart: KundaliChartData, target_date: date) -> GocharActivations:
+    """Compute Jupiter/Saturn transit houses and K.N. Rao Double Transit houses on target_date."""
+    transit_houses = kundali_service.calculate_transit_houses(chart, target_date)
+    jup_h = transit_houses["Jupiter"]
+    sat_h = transit_houses["Saturn"]
+    jup_active = {((jup_h - 1 + off - 1) % 12) + 1 for off in (1, 5, 7, 9)}
+    sat_active = {((sat_h - 1 + off - 1) % 12) + 1 for off in (1, 3, 7, 10)}
+    return GocharActivations(
+        jupiter_house=jup_h,
+        saturn_house=sat_h,
+        jupiter_active=jup_active,
+        saturn_active=sat_active,
+        double_transit=sorted(jup_active & sat_active),
+    )
+
+
+def find_dasha_stack(
+    chart: KundaliChartData,
+    target_date: date,
+) -> Optional[Tuple[MahadashaPeriod, AntardashaPeriod, str]]:
+    """Return active (Mahadasha, Antardasha, Pratyantardasha lord) on target_date."""
+    for m in chart.mahadashas:
+        if m.start_date <= target_date <= m.end_date:
+            for a in m.antardashas:
+                if a.start_date <= target_date <= a.end_date:
+                    total_days = max(1, (a.end_date - a.start_date).days)
+                    start_idx = _VIMSHOTTARI_ORDER.index(a.lord)
+                    cursor = a.start_date
+                    pratyantar_lord = a.lord
+                    for offset in range(9):
+                        p_lord = _VIMSHOTTARI_ORDER[(start_idx + offset) % 9]
+                        span = max(1, round(total_days * (_VIMSHOTTARI_YEARS[p_lord] / 120.0)))
+                        end_cursor = cursor + timedelta(days=span)
+                        if target_date <= end_cursor or offset == 8:
+                            pratyantar_lord = p_lord
+                            break
+                        cursor = end_cursor
+                    return m, a, pratyantar_lord
+    return None
 
 
 def _age_stage(age: int) -> str:
@@ -1574,12 +2321,90 @@ def _format_past_period_window(
     return f"{min(start_date.year, current_year)}–{min(end_date.year, current_year)}"
 
 
+def _planet_d9_house(chart: KundaliChartData, planet: Optional[PlanetPosition]) -> Optional[int]:
+    """Return planet's whole-sign house 1..12 inside D9 Navamsa."""
+    if planet is None:
+        return None
+    return ((planet.navamsa_rashi_index - chart.lagna.navamsa_rashi_index) % 12) + 1
+
+
+def _parse_feedback_notes(
+    feedback_notes: Optional[Sequence[str]],
+) -> Tuple[set[int], List[Tuple[set[int], str, str]]]:
+    """Extract noted years and per-window feedback status/note entries."""
+    noted_years: set[int] = set()
+    entries: List[Tuple[set[int], str, str]] = []
+    if not feedback_notes:
+        return noted_years, entries
+    for raw in feedback_notes:
+        years_list = extract_years(raw)
+        yrs: set[int] = set(years_list)
+        if len(years_list) >= 2:
+            lo, hi = min(years_list[0], years_list[1]), max(years_list[0], years_list[1])
+            if hi - lo <= 15:
+                yrs.update(range(lo, hi + 1))
+        status = (
+            "correct"
+            if ": Correct" in raw
+            else "partial"
+            if ": Half Right" in raw
+            else "incorrect"
+            if ": Incorrect" in raw
+            else "note"
+        )
+        note_text = raw.split("— Note:", 1)[1].strip() if "— Note:" in raw else raw.strip()
+        if status != "correct" or "— Note:" in raw:
+            noted_years.update(yrs)
+        entries.append((yrs, status, note_text))
+    return noted_years, entries
+
+
+def _period_matches_topic(
+    chart: KundaliChartData,
+    maha_lord: str,
+    antar_lord: str,
+    topic: str,
+    aspects: Dict[int, List[str]],
+) -> Tuple[bool, bool]:
+    """Return (has_d1_link, has_d9_or_aspect_or_nak_link) for topic in this Antardasha."""
+    cfg = _TOPIC_CONFIGS.get(topic)
+    if cfg is None:
+        return False, False
+    targets = {cfg.primary_house, *cfg.secondary_houses}
+    d1_link = False
+    extra_link = False
+
+    for lord in (antar_lord, maha_lord):
+        ruled, placed = _lord_connections(chart, lord)
+        if placed in targets or any(h in targets for h in ruled):
+            d1_link = True
+        pos = _find_planet(chart, lord)
+        if pos is not None:
+            aspected = set(_houses_aspected_by(pos))
+            if cfg.primary_house in aspected:
+                extra_link = True
+            d9_h = _planet_d9_house(chart, pos)
+            if d9_h in (cfg.primary_house, 1):
+                extra_link = True
+            nak_lord = _NAKSHATRA_LORDS.get(pos.nakshatra)
+            if nak_lord:
+                n_ruled, n_placed = _lord_connections(chart, nak_lord)
+                if n_placed in targets or cfg.primary_house in n_ruled:
+                    extra_link = True
+
+    if any(p in (antar_lord, maha_lord) for p in aspects.get(cfg.primary_house, [])):
+        extra_link = True
+    return d1_link, extra_link
+
+
 def _describe_antardasha_event(
     chart: KundaliChartData,
     maha: MahadashaPeriod,
     antar: AntardashaPeriod,
     today: date,
     used_insights: Optional[set[str]] = None,
+    aspects: Optional[Dict[int, List[str]]] = None,
+    period_feedback: Optional[Tuple[str, str]] = None,
 ) -> Tuple[str, List[str]]:
     """Build a chart-unique, plain-English past-event verification line without jargon."""
     birth_year = chart.calculated_date.year
@@ -1589,6 +2414,7 @@ def _describe_antardasha_event(
     mid_age = (start_age + end_age) // 2
     stage = _age_stage(mid_age)
     seen_insights = used_insights if used_insights is not None else set()
+    chart_aspects = aspects if aspects is not None else compute_house_aspects(chart.planets)
 
     antar_pos = _find_planet(chart, antar.lord)
     maha_pos = _find_planet(chart, maha.lord)
@@ -1626,13 +2452,34 @@ def _describe_antardasha_event(
             repeat_yogas.append(yoga)
 
     fresh_patterns: List[str] = []
-    for r_house in antar_ruled:
-        if mid_age < 18 and r_house in (7, 10):
-            continue
-        if mid_age < 18 and antar_placed == 8 and r_house in (2, 10):
-            continue
+    # Prioritize Kendra/Trikona life houses (4,5,7,9,10) before wealth/dusthana/Lagna-lord (1).
+    ordered_antar_ruled = sorted(
+        antar_ruled,
+        key=lambda h: (h in (6, 8, 12), h == 1, h not in (4, 5, 7, 9, 10), h),
+    )
+
+    def _age_safe_pattern(r_house: int, placed_h: int) -> Optional[str]:
+        if mid_age <= 14:
+            if r_house in (7, 10) or placed_h == 7 or (placed_h == 8 and r_house == 2):
+                return None
+            if (r_house, placed_h) in ((4, 12), (1, 12), (9, 12)):
+                return "family home shifts, school changes, or travel with parents"
+        elif mid_age <= 17:
+            if r_house in (7, 10) or placed_h == 7 or (placed_h == 8 and r_house == 2):
+                return None
+            if (r_house, placed_h) in ((4, 12), (1, 12), (9, 12)):
+                return "high-school study pressure, coaching shifts, or family travel"
+        elif mid_age <= 21 and r_house == 7:
+            return (
+                "moving cities/hostel for studies or close peer friendships"
+                if placed_h in (4, 9, 12)
+                else "close college friendships, team collaborations, or early independence"
+            )
+        return _LORDSHIP_PLACEMENT_PATTERNS.get((r_house, placed_h))
+
+    for r_house in ordered_antar_ruled:
         if antar_placed is not None:
-            pattern = _LORDSHIP_PLACEMENT_PATTERNS.get((r_house, antar_placed))
+            pattern = _age_safe_pattern(r_house, antar_placed)
             if pattern and pattern not in fresh_patterns and pattern not in seen_insights:
                 fresh_patterns.append(pattern)
 
@@ -1642,28 +2489,32 @@ def _describe_antardasha_event(
         else None
     )
     if maha.lord != antar.lord and maha_placed is not None:
-        # Only highlight H7 marriage/relationship when Antardasha lord links to H7/Venus/7th-lord
+        # Highlight H7 marriage/relationship only in adult years (>= 22) when Antardasha links.
         antar_links_partner = (
             7 in antar_ruled
             or antar_placed == 7
             or antar.lord == "Venus"
+            or (antar_pos is not None and 7 in _houses_aspected_by(antar_pos))
             or any(
                 p == "Venus" or 7 in _lord_connections(chart, p)[0]
                 for p in conj
             )
         )
-        if mid_age >= 20 and antar_links_partner and (maha_placed == 7 or 7 in maha_ruled):
+        if mid_age >= 22 and antar_links_partner and (maha_placed == 7 or 7 in maha_ruled):
             partner_note = (
                 "strong momentum around close relationships or marriage discussions"
                 if maha_dignity in ("exalted", "own sign")
                 else "important choices around close relationships or partnerships"
             )
-            if partner_note not in seen_insights:
-                fresh_patterns.append(partner_note)
-        for r_house in maha_ruled:
-            if mid_age < 18 and (r_house in (7, 10) or maha_placed == 7):
-                continue
-            pattern = _LORDSHIP_PLACEMENT_PATTERNS.get((r_house, maha_placed))
+            if partner_note not in seen_insights and partner_note not in fresh_patterns:
+                insert_at = 1 if fresh_patterns else 0
+                fresh_patterns.insert(insert_at, partner_note)
+        ordered_maha_ruled = sorted(
+            maha_ruled,
+            key=lambda h: (h in (6, 8, 12), h == 1, h not in (4, 5, 7, 9, 10), h),
+        )
+        for r_house in ordered_maha_ruled:
+            pattern = _age_safe_pattern(r_house, maha_placed)
             if pattern and pattern not in fresh_patterns and pattern not in seen_insights:
                 fresh_patterns.append(pattern)
                 break
@@ -1674,14 +2525,43 @@ def _describe_antardasha_event(
         if len(insights) >= 2:
             break
 
+    # Outgoing Parashari aspects (Drishti) & Nakshatra-lord activation when < 2 core themes
+    if antar_pos is not None and len(insights) < 2:
+        aspected_targets = _houses_aspected_by(antar_pos)
+        if antar.lord == "Jupiter":
+            if mid_age >= 22 and 7 in aspected_targets:
+                asp_note = "supportive momentum toward serious commitment or marriage"
+                if asp_note not in seen_insights and asp_note not in insights:
+                    insights.append(asp_note)
+            elif mid_age >= 21 and 10 in aspected_targets and len(insights) < 2:
+                asp_note = "steady mentor support and expansion in your career path"
+                if asp_note not in seen_insights and asp_note not in insights:
+                    insights.append(asp_note)
+            elif mid_age <= 21 and 5 in aspected_targets and len(insights) < 2:
+                asp_note = "encouraging growth in studies, confidence, and guidance"
+                if asp_note not in seen_insights and asp_note not in insights:
+                    insights.append(asp_note)
+
+    if antar_pos is not None and len(insights) < 2:
+        nak_lord = _NAKSHATRA_LORDS.get(antar_pos.nakshatra)
+        if nak_lord and nak_lord != antar.lord:
+            n_ruled, n_placed = _lord_connections(chart, nak_lord)
+            if n_placed is not None:
+                for nr in n_ruled:
+                    pat = _age_safe_pattern(nr, n_placed)
+                    if pat and pat not in seen_insights and pat not in insights:
+                        insights.append(pat)
+                        break
+
     # Node-specific plain English when Ketu/Rahu is active
     if antar.lord == "Ketu" and antar_placed is not None and len(insights) < 2:
-        ketu_note = (
-            "feeling an urge to step away from your usual home setup or live away from "
-            "your birthplace"
-            if antar_placed == 4
-            else f"a quiet pull to step back or reset around {_domain_for(antar_placed)}"
-        )
+        if antar_placed == 4 and mid_age >= 18:
+            ketu_note = (
+                "feeling an urge to step away from your usual home setup or live away from "
+                "your birthplace"
+            )
+        else:
+            ketu_note = f"a quiet pull to step back or reset around {_domain_for(antar_placed)}"
         if ketu_note not in insights:
             insights.append(ketu_note)
     elif antar.lord == "Rahu" and antar_placed is not None and len(insights) < 2:
@@ -1713,7 +2593,7 @@ def _describe_antardasha_event(
     else:
         story = f"{lead} {chosen_insights[0]}."
 
-    # Natural, jargon-free nuance from cluster / dignity / retrograde / axis
+    # Natural, jargon-free nuance from cluster / dignity / aspects / D9 Navamsa / feedback
     nuances: List[str] = []
     is_node = antar.lord in ("Rahu", "Ketu")
     antar_dignity = (
@@ -1721,6 +2601,9 @@ def _describe_antardasha_event(
         if is_node or not antar_pos
         else _planet_dignity_label(antar.lord, antar_pos.rashi_index)
     )
+    incoming_aspects = chart_aspects.get(antar_placed, []) if antar_placed else []
+    d9_house = _planet_d9_house(chart, antar_pos)
+
     if antar_pos and antar_pos.retrograde and not is_node:
         nuances.append(
             "Progress likely came with delays, second thoughts, or needing a second attempt."
@@ -1743,9 +2626,72 @@ def _describe_antardasha_event(
             "making this a busy turning point."
         )
 
+    # D1 aspect & D9 Navamsa nuance (keeps small time shifts meaningful even on fixed D1 Rashi)
+    if "Jupiter" in incoming_aspects and antar.lord != "Jupiter" and len(nuances) < 2:
+        nuances.append("Supportive guidance or timely backing helped soften any pressure.")
+    elif "Saturn" in incoming_aspects and antar.lord != "Saturn" and len(nuances) < 2:
+        nuances.append("Steady patience was required as responsibilities matured gradually.")
+
+    if len(nuances) < 2 and d9_house is not None:
+        if d9_house == 7 and mid_age >= 22:
+            nuances.append("One-on-one commitment and partnership alignment carried extra weight.")
+        elif d9_house == 10 and mid_age >= 21:
+            nuances.append("Long-term standing and public career footing quietly took shape.")
+        elif antar_pos and antar_pos.rashi_index == antar_pos.navamsa_rashi_index:
+            nuances.append("Strong inner alignment gave developments here lasting stability.")
+
+    # Gochar Double Transit (Jupiter + Saturn activating the same milestone houses)
+    if len(nuances) < 2:
+        bounded_end = min(antar.end_date, today)
+        midpoint = antar.start_date + (bounded_end - antar.start_date) // 2
+        gochar = compute_gochar_activations(chart, midpoint)
+        dt_houses = gochar.double_transit
+        story_lower = story.lower()
+        if (
+            mid_age >= 22
+            and 7 in dt_houses
+            and "marriage" not in story_lower
+            and "relationship" not in story_lower
+        ):
+            nuances.append("Jupiter and Saturn transits also activated partnership commitments.")
+        elif (
+            mid_age >= 21
+            and 10 in dt_houses
+            and "career" not in story_lower
+            and "work" not in story_lower
+        ):
+            nuances.append("Outer transits also placed real momentum on career growth and duties.")
+        elif mid_age >= 17 and (4 in dt_houses or 9 in dt_houses):
+            nuances.append(
+                "Transits backed noticeable shifts around studies, travel, or living setup."
+            )
+
+    if period_feedback is not None:
+        fb_status, fb_note = period_feedback
+        fb_topics = detect_topics(fb_note)
+        if fb_status == "correct" and not fb_topics:
+            nuances.append("Confirmed by your feedback as matching real events.")
+        elif fb_topics:
+            topic_key = fb_topics[0]
+            cfg = _TOPIC_CONFIGS.get(topic_key)
+            topic_label = cfg.label.lower() if cfg else topic_key
+            has_d1, has_extra = _period_matches_topic(
+                chart, maha.lord, antar.lord, topic_key, chart_aspects
+            )
+            if has_d1 or has_extra:
+                nuances.append(
+                    f"Based on your note, {topic_label} themes align with this period's "
+                    "planetary and Navamsa links."
+                )
+            else:
+                nuances.append(
+                    f"Your note points to {topic_label} here; this chart iteration shows "
+                    "lighter backing, so another small shift can verify the fit."
+                )
+
     window = _format_past_period_window(antar.start_date, antar.end_date, today)
     status_tag = " (Active now)" if antar.is_current else ""
-    extra = f" {' '.join(nuances)}" if nuances else ""
+    extra = f" {' '.join(nuances[:2])}" if nuances else ""
 
     text = f"{window} · {maha.lord}/{antar.lord} Antardasha{status_tag}: {story}{extra}"
     return text, chosen_insights
@@ -1754,51 +2700,72 @@ def _describe_antardasha_event(
 def build_past_testable_events(
     chart: KundaliChartData,
     today: Optional[date] = None,
+    feedback_notes: Optional[Sequence[str]] = None,
 ) -> List[str]:
     """Select 3-4 chart-distinctive Antardasha windows up to today for verification."""
     ref_today = today or date.today()
     birth_year = chart.calculated_date.year
     current_year = ref_today.year
+    aspects = compute_house_aspects(chart.planets)
+    noted_years, feedback_entries = _parse_feedback_notes(feedback_notes)
 
-    candidates: List[Tuple[int, MahadashaPeriod, AntardashaPeriod]] = []
-
-    for m in chart.mahadashas:
-        if m.start_date > ref_today:
-            continue
-        for a in m.antardashas:
-            if a.start_date > ref_today:
+    def _collect_candidates(min_days: int) -> List[Tuple[int, MahadashaPeriod, AntardashaPeriod]]:
+        found: List[Tuple[int, MahadashaPeriod, AntardashaPeriod]] = []
+        for m in chart.mahadashas:
+            if m.start_date > ref_today:
                 continue
-            bounded_end = min(a.end_date, ref_today)
-            duration_days = (bounded_end - a.start_date).days
-            if duration_days < 90 and not a.is_current:
-                continue
+            for a in m.antardashas:
+                if a.start_date > ref_today:
+                    continue
+                bounded_end = min(a.end_date, ref_today)
+                duration_days = (bounded_end - a.start_date).days
+                if duration_days < min_days and not a.is_current:
+                    continue
 
-            # Score by chart uniqueness (stelliums, yogas, dignities, nodal axis, lordships)
-            a_pos = _find_planet(chart, a.lord)
-            a_ruled, a_placed = _lord_connections(chart, a.lord)
-            score = 0
-            if a_placed is not None:
-                occ_count = len(_find_house(chart.houses, a_placed).planets)
-                if occ_count >= 3:
-                    score += 4
-                elif occ_count == 2:
+                a_pos = _find_planet(chart, a.lord)
+                a_ruled, a_placed = _lord_connections(chart, a.lord)
+                score = 0
+                if a_placed is not None:
+                    occ_count = len(_find_house(chart.houses, a_placed).planets)
+                    if occ_count >= 3:
+                        score += 4
+                    elif occ_count == 2:
+                        score += 2
+                if a_pos and a.lord not in ("Rahu", "Ketu"):
+                    if _planet_dignity_label(a.lord, a_pos.rashi_index) is not None:
+                        score += 3
+                    if a_pos.retrograde:
+                        score += 1
+                if a_pos is not None and _planet_d9_house(chart, a_pos) in (1, 4, 5, 7, 9, 10):
                     score += 2
-            if a_pos and a.lord not in ("Rahu", "Ketu"):
-                if _planet_dignity_label(a.lord, a_pos.rashi_index) is not None:
+                if a.lord in ("Rahu", "Ketu"):
+                    score += 2
+                if any(h in (1, 4, 7, 8, 10, 12) for h in a_ruled) or a_placed in (
+                    1,
+                    4,
+                    7,
+                    8,
+                    10,
+                    12,
+                ):
+                    score += 2
+                if a.lord == m.lord:
+                    # Mahadasha start marks a major 6–20 year chapter shift.
                     score += 3
-                if a_pos.retrograde:
+                else:
                     score += 1
-            if a.lord in ("Rahu", "Ketu"):
-                score += 2
-            if any(h in (1, 4, 7, 8, 10, 12) for h in a_ruled) or a_placed in (
-                1, 4, 7, 8, 10, 12
-            ):
-                score += 2
-            if m.lord != a.lord:
-                score += 1
-            if a.is_current:
-                score += 4
-            candidates.append((score, m, a))
+                if a.is_current:
+                    score += 4
+
+                antar_years = set(range(a.start_date.year, bounded_end.year + 1))
+                if noted_years & antar_years:
+                    score += 8
+                found.append((score, m, a))
+        return found
+
+    candidates = _collect_candidates(180)
+    if len(candidates) < 3:
+        candidates = _collect_candidates(90)
 
     if not candidates:
         moon = _find_planet(chart, "Moon")
@@ -1842,12 +2809,20 @@ def build_past_testable_events(
     used_insights: set[str] = set()
     descriptions: List[str] = []
     for m, a in selected[:4]:
+        antar_years = set(range(a.start_date.year, min(a.end_date.year, current_year) + 1))
+        matched_fb: Optional[Tuple[str, str]] = None
+        for yrs, status, note_text in feedback_entries:
+            if yrs & antar_years:
+                matched_fb = (status, note_text)
+                break
         line, picked = _describe_antardasha_event(
             chart,
             m,
             a,
             ref_today,
             used_insights=used_insights,
+            aspects=aspects,
+            period_feedback=matched_fb,
         )
         used_insights.update(picked)
         descriptions.append(line)
@@ -1932,4 +2907,7 @@ def build_rich_chart_context(chart: KundaliChartData) -> dict:
         ],
         "vimshottari_dashas_and_antardashas": dasha_timeline[:6],
         "nearby_lagna_or_navamsa_transitions": [t.model_dump() for t in chart.nearby_transitions],
+        "manglik_check": _assess_manglik_plain(chart, aspects),
+        "spiritual_profile": _assess_spirituality_plain(chart, aspects),
+        "yogas_and_doshas": _assess_yogas_plain(chart, aspects),
     }
