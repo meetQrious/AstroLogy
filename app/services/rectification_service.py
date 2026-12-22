@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import date
 from typing import Dict, List, Optional, Sequence
@@ -192,21 +193,88 @@ def _build_builtin_summary(
     )
 
 
+_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+)
+
+
+def _format_gemini_fallback_reason(exc: Exception) -> str:
+    """Summarize Gemini API failure safely without exposing credentials."""
+    err_name = type(exc).__name__
+    msg = re.sub(r"AIza[0-9A-Za-z_-]+", "[redacted]", str(exc))
+    if "ServerError" in err_name or "503" in msg or "500" in msg or "UNAVAILABLE" in msg:
+        return (
+            "Google Gemini server is temporarily overloaded/unavailable (5xx ServerError); "
+            "showing Built-in Engine — click Refresh in a moment to retry."
+        )
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
+        return (
+            "Gemini API quota or rate limit exceeded (429); showing Built-in Engine."
+        )
+    if "API_KEY_INVALID" in msg or "403" in msg or "PERMISSION_DENIED" in msg:
+        return (
+            "Gemini API key was rejected — check GEMINI_API_KEY in .env and restart server; "
+            "showing Built-in Engine."
+        )
+    short_detail = msg.splitlines()[0][:100] if msg else err_name
+    return f"Gemini unavailable ({err_name}: {short_detail}); showing Built-in Engine."
+
+
 def _call_gemini_json(prompt: str, schema_model: type[BaseModel]) -> Optional[str]:
     settings = get_settings()
     if not settings.gemini_api_key:
         return None
     client = genai.Client(api_key=settings.gemini_api_key)
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=schema_model,
-            temperature=0.4,
-        ),
-    )
-    return response.text
+
+    models_to_try: List[str] = [settings.gemini_model]
+    for fallback_model in _FALLBACK_GEMINI_MODELS:
+        if fallback_model not in models_to_try:
+            models_to_try.append(fallback_model)
+
+    last_exc: Optional[Exception] = None
+    for idx, model_name in enumerate(models_to_try):
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(attempts):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema_model,
+                        temperature=0.2,
+                    ),
+                )
+                return response.text
+            except Exception as exc:
+                last_exc = exc
+                err_name = type(exc).__name__
+                err_text = str(exc)
+                # Do not retry fallback models when the API key itself is invalid.
+                if "API_KEY_INVALID" in err_text or "403" in err_text:
+                    raise
+                if attempt == 0 and attempts > 1 and (
+                    "ServerError" in err_name or "503" in err_text or "500" in err_text
+                ):
+                    logger.warning(
+                        "Gemini %s transient error (%s), retrying once...",
+                        model_name,
+                        err_name,
+                    )
+                    time.sleep(0.8)
+                    continue
+                logger.warning(
+                    "Gemini %s failed (%s: %s); trying next fallback if available.",
+                    model_name,
+                    err_name,
+                    err_text[:160],
+                )
+                break
+
+    if last_exc is not None:
+        raise last_exc
+    return None
 
 
 async def generate_kundali_summary(
@@ -218,6 +286,9 @@ async def generate_kundali_summary(
     settings = get_settings()
     today = date.today()
     if settings.gemini_api_key:
+        period_anchors = vedic_analysis.build_gemini_period_anchors(
+            chart, today=today, feedback_notes=feedback_notes
+        )
         feedback_block = ""
         if feedback_notes:
             feedback_block = (
@@ -229,26 +300,34 @@ async def generate_kundali_summary(
             "You are an expert Vedic (Jyotish) astrologer helping a user verify their Kundali.\n"
             f"Native name: {profile_name}\n"
             f"Current date: {today.isoformat()} (current year: {today.year})\n"
-            f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n"
+            f"Calculated Kundali JSON:\n{json.dumps(_chart_context_dict(chart), indent=2)}\n\n"
+            "Pre-computed Verifiable Period Anchors (D1 houses/lords + D9 + Nakshatra + Gochar):\n"
+            f"{json.dumps(period_anchors, indent=2)}\n"
             f"{feedback_block}\n"
-            "Write a clear, grounded summary in simple, everyday English (avoid heavy Sanskrit "
-            "jargon without explaining what it means in real life) so the user can fact-check:\n"
+            "Write a clear, grounded summary in simple, everyday English so the user can "
+            "verify whether this exact birth time matches their real life:\n"
             "- headline: short title with Lagna and Moon Rashi\n"
             "- core_personality: 2-3 concise sentences based on Lagna, Moon, Sun, and D9 Lagna\n"
-            "- strengths_and_themes: 3-4 specific points referencing houses and planets\n"
-            "- testable_past_events: 3-4 specific dated Antardasha windows from "
-            "vimshottari_dashas_and_antardashas strictly between birth year "
-            f"({chart.calculated_date.year}) and current year ({today.year}) — NEVER include "
-            f"any year after {today.year} (clamp active periods to {today.year}). Format each "
-            "as '<years> · <Maha>/<Antar> Antardasha: <natural plain-English description>'. "
-            "Write the description in 100% easy, everyday human English (NO astrological jargon "
-            "like 'House 9', 'Vrishabha', 'retrograde', 'exalted', 'Budhaditya', or 'Look for:'), "
-            "and NEVER write generic milestones ('went to school', 'board exams', 'growth spurt'). "
-            "Translate THIS chart's North Indian D1 house-lordship links, conjunctions, "
-            "aspects (aspected_by), planet Nakshatras, and D9 Navamsa placements into specific "
-            "real-life turning points matching natural age stages (schooling 9–14, stream/exams "
-            "15–17, college/early independence 18–21, career/relationships 22+), and prefer "
-            "periods >= 6 months long.\n"
+            "- strengths_and_themes: 3-4 specific points referencing exact houses and planets\n"
+            "- testable_past_events: MUST output one item for EACH entry in "
+            "Pre-computed Verifiable Period Anchors above (preserving exact order, including the "
+            "latest/active period up to "
+            f"{today.year} — never drop recent 2023–{today.year} periods!). "
+            "Format each strictly as '<exact_window_header>: <concrete testable event>'.\n"
+            "  CRITICAL ANTI-GENERIC RULES for testable_past_events:\n"
+            "  • DO NOT write horoscope/Barnum filler that applies to everyone at that age! "
+            "BANNED phrases: 'learning discipline', 'structured study habits', 'higher education', "
+            "'mentorship', 'knowledge base', 'creative hobbies', 'artistic outlets', 'expanded "
+            "social circles', 'emotional awareness', 'personal reflections', 'career planning', "
+            "'important communication projects'.\n"
+            "  • Instead, translate the EXACT house lordships, placements, conjunctions, Nakshatra "
+            "lord, D9 house, and gochar_double_transit_houses listed in each anchor into sharp, "
+            "falsifiable YES/NO real-world events (example style: 'Between ages 22–25, strong "
+            "momentum toward a job switch/technical role alongside serious relationship or "
+            "marriage talks rather than starting a new bachelor degree' or 'Age 15–17 brought a "
+            "change of school/city for coaching or parent-related travel').\n"
+            "  • Use ZERO Sanskrit/technical jargon inside the description (never write 'House 9', "
+            "'D9', 'Rashi', 'Nakshatra', 'retrograde', or 'exalted' inside testable_past_events).\n"
             "- rectification_note: mention how close the Lagna/Navamsa degree is to a boundary."
         )
         fallback_reason: Optional[str] = None
@@ -271,10 +350,7 @@ async def generate_kundali_summary(
             )
         except Exception as exc:
             logger.warning("Gemini summary generation failed (%s): %s", type(exc).__name__, exc)
-            fallback_reason = (
-                f"Gemini API call failed ({type(exc).__name__}) — check GEMINI_API_KEY / quota "
-                "or restart server; showing Built-in Engine."
-            )
+            fallback_reason = _format_gemini_fallback_reason(exc)
 
         return _build_builtin_summary(
             profile_name,

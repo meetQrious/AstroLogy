@@ -2697,16 +2697,18 @@ def _describe_antardasha_event(
     return text, chosen_insights
 
 
-def build_past_testable_events(
+def _select_verifiable_antardashas(
     chart: KundaliChartData,
     today: Optional[date] = None,
     feedback_notes: Optional[Sequence[str]] = None,
-) -> List[str]:
-    """Select 3-4 chart-distinctive Antardasha windows up to today for verification."""
+) -> Tuple[
+    List[Tuple[MahadashaPeriod, AntardashaPeriod]],
+    List[Tuple[set[int], str, str]],
+]:
+    """Select up to 4 chart-distinctive Antardasha windows up to today for verification."""
     ref_today = today or date.today()
     birth_year = chart.calculated_date.year
     current_year = ref_today.year
-    aspects = compute_house_aspects(chart.planets)
     noted_years, feedback_entries = _parse_feedback_notes(feedback_notes)
 
     def _collect_candidates(min_days: int) -> List[Tuple[int, MahadashaPeriod, AntardashaPeriod]]:
@@ -2766,15 +2768,8 @@ def build_past_testable_events(
     candidates = _collect_candidates(180)
     if len(candidates) < 3:
         candidates = _collect_candidates(90)
-
     if not candidates:
-        moon = _find_planet(chart, "Moon")
-        if moon:
-            return [
-                f"Moon in {moon.rashi_name} ({moon.nakshatra} Pada {moon.pada}, "
-                f"House {moon.house}) shapes emotional responses."
-            ]
-        return ["Current Lagna and Moon placement shape overall life patterns."]
+        return [], feedback_entries
 
     recent_floor = max(birth_year + 10, current_year - 24)
     verifiable = [
@@ -2806,9 +2801,34 @@ def build_past_testable_events(
         selected.append(current_pair)
 
     selected.sort(key=lambda pair: pair[1].start_date)
+    return selected[:4], feedback_entries
+
+
+def build_past_testable_events(
+    chart: KundaliChartData,
+    today: Optional[date] = None,
+    feedback_notes: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """Select 3-4 chart-distinctive Antardasha windows up to today for verification."""
+    ref_today = today or date.today()
+    current_year = ref_today.year
+    aspects = compute_house_aspects(chart.planets)
+    selected, feedback_entries = _select_verifiable_antardashas(
+        chart, today=ref_today, feedback_notes=feedback_notes
+    )
+
+    if not selected:
+        moon = _find_planet(chart, "Moon")
+        if moon:
+            return [
+                f"Moon in {moon.rashi_name} ({moon.nakshatra} Pada {moon.pada}, "
+                f"House {moon.house}) shapes emotional responses."
+            ]
+        return ["Current Lagna and Moon placement shape overall life patterns."]
+
     used_insights: set[str] = set()
     descriptions: List[str] = []
-    for m, a in selected[:4]:
+    for m, a in selected:
         antar_years = set(range(a.start_date.year, min(a.end_date.year, current_year) + 1))
         matched_fb: Optional[Tuple[str, str]] = None
         for yrs, status, note_text in feedback_entries:
@@ -2827,6 +2847,91 @@ def build_past_testable_events(
         used_insights.update(picked)
         descriptions.append(line)
     return descriptions
+
+
+def build_gemini_period_anchors(
+    chart: KundaliChartData,
+    today: Optional[date] = None,
+    feedback_notes: Optional[Sequence[str]] = None,
+) -> List[dict]:
+    """Pre-compute exact D1/D9/Nakshatra/Gochar anchors for Gemini to sharpen past events."""
+    ref_today = today or date.today()
+    birth_year = chart.calculated_date.year
+    aspects = compute_house_aspects(chart.planets)
+    selected, feedback_entries = _select_verifiable_antardashas(
+        chart, today=ref_today, feedback_notes=feedback_notes
+    )
+
+    def _planet_basis(lord: str) -> str:
+        ruled, placed = _lord_connections(chart, lord)
+        pos = _find_planet(chart, lord)
+        d9_h = _planet_d9_house(chart, pos)
+        nak_lord = _NAKSHATRA_LORDS.get(pos.nakshatra) if pos else None
+        conj = (
+            [
+                p.rstrip("*")
+                for p in _find_house(chart.houses, placed).planets
+                if p.rstrip("*") != lord
+            ]
+            if placed is not None
+            else []
+        )
+        parts = [f"rules H{'/H'.join(str(h) for h in ruled) if ruled else 'None'}"]
+        if placed is not None:
+            parts.append(f"sits in H{placed}")
+        if conj:
+            parts.append(f"with {', '.join(conj)}")
+        if d9_h is not None:
+            parts.append(f"D9 H{d9_h}")
+        if pos is not None:
+            parts.append(f"Nakshatra {pos.nakshatra} (lord {nak_lord})")
+        return ", ".join(parts)
+
+    anchors: List[dict] = []
+    used_insights: set[str] = set()
+    for m, a in selected:
+        bounded_end = min(a.end_date, ref_today)
+        midpoint = a.start_date + (bounded_end - a.start_date) // 2
+        gochar = compute_gochar_activations(chart, midpoint)
+        start_age = max(0, a.start_date.year - birth_year)
+        end_age = max(start_age, bounded_end.year - birth_year)
+        antar_years = set(range(a.start_date.year, bounded_end.year + 1))
+        matched_fb = next(
+            (
+                (status, note_text)
+                for yrs, status, note_text in feedback_entries
+                if yrs & antar_years
+            ),
+            None,
+        )
+        hypothesis, picked = _describe_antardasha_event(
+            chart,
+            m,
+            a,
+            ref_today,
+            used_insights=used_insights,
+            aspects=aspects,
+            period_feedback=matched_fb,
+        )
+        used_insights.update(picked)
+
+        window = _format_past_period_window(a.start_date, a.end_date, ref_today)
+        if a.is_current:
+            window = f"{window} (Active now)"
+        anchors.append(
+            {
+                "exact_window_header": f"{window} · {m.lord}/{a.lord} Antardasha",
+                "age_range": f"{start_age}–{end_age}",
+                "mahadasha_lord_basis": f"{m.lord}: {_planet_basis(m.lord)}",
+                "antardasha_lord_basis": f"{a.lord}: {_planet_basis(a.lord)}",
+                "gochar_jupiter_house": gochar.jupiter_house,
+                "gochar_saturn_house": gochar.saturn_house,
+                "gochar_double_transit_houses": gochar.double_transit,
+                "user_feedback_note": matched_fb[1] if matched_fb else None,
+                "chart_specific_baseline": hypothesis,
+            }
+        )
+    return anchors
 
 
 def build_rich_chart_context(chart: KundaliChartData) -> dict:

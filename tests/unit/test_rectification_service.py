@@ -311,3 +311,41 @@ def test_age_calibrated_major_periods_avoid_short_noise_and_teen_marriage() -> N
     assert 1 <= gochar.saturn_house <= 12
     stack = vedic_analysis.find_dasha_stack(chart, today)
     assert stack is not None
+
+
+def test_format_gemini_fallback_reason_distinguishes_server_error_from_key_error() -> None:
+    class ServerError(Exception):
+        pass
+
+    server_msg = rectification_service._format_gemini_fallback_reason(
+        ServerError("503 UNAVAILABLE: model overloaded")
+    )
+    assert "5xx ServerError" in server_msg
+    assert "GEMINI_API_KEY" not in server_msg
+
+    key_msg = rectification_service._format_gemini_fallback_reason(
+        Exception("400 INVALID_ARGUMENT: API_KEY_INVALID for AIzaFakeSecret123")
+    )
+    assert "GEMINI_API_KEY" in key_msg
+    assert "AIzaFakeSecret123" not in key_msg
+
+
+def test_gemini_period_anchors_include_active_window_and_house_gochar_basis() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 5, 20),
+        birth_time=time(15, 32),
+        place_name="Ahmedabad, India",
+        latitude=23.0225,
+        longitude=72.5714,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    today = date(2026, 12, 22)
+    anchors = vedic_analysis.build_gemini_period_anchors(chart, today=today)
+    assert len(anchors) == 4
+    assert any("Active now" in a["exact_window_header"] for a in anchors)
+    for item in anchors:
+        assert "rules H" in item["antardasha_lord_basis"]
+        assert "D9 H" in item["antardasha_lord_basis"]
+        assert "Nakshatra" in item["antardasha_lord_basis"]
+        assert isinstance(item["gochar_double_transit_houses"], list)
