@@ -175,6 +175,32 @@ def test_birth_info_children_health_dasha_and_planet_questions() -> None:
     assert "Jupiter in Your Chart" in planet_reply
 
 
+def test_job_switch_and_open_timing_questions_lead_with_direct_answer() -> None:
+    chart = kundali_service.calculate_kundali(
+        birth_date=date(2001, 7, 8),
+        birth_time=time(23, 35),
+        place_name="Jamnagar, Gujarat, India",
+        latitude=22.4707,
+        longitude=70.0577,
+        timezone_offset=5.5,
+        ayanamsa="LAHIRI",
+    )
+    switch_reply = vedic_analysis.analyze_topic_from_chart(
+        chart,
+        "profession",
+        include_timing_windows=True,
+        user_message="which year is the best for job switching.?",
+    )
+    first_bullet = switch_reply.splitlines()[1]
+    assert "job switch" in first_bullet.lower()
+    assert "2026" in first_bullet or "2027" in first_bullet or "2028" in first_bullet
+
+    good_time_reply = vedic_analysis.answer_any_kundali_question(
+        chart, "when will my good time start?", profile_name="Khushali"
+    )
+    assert "Strongest Upcoming Windows:" in good_time_reply
+
+
 def test_marriage_verdict_is_strictly_love_or_arranged() -> None:
     for birth_dt, birth_tm in (
         (date(2001, 7, 8), time(23, 50)),

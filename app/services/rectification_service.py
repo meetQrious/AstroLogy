@@ -637,6 +637,7 @@ def _builtin_rectification_turn(
                         t,
                         include_timing_windows=timing_asked and not years,
                         profile_name=profile_name,
+                        user_message=user_message,
                     )
                 )
         elif not years:
@@ -775,18 +776,15 @@ async def analyze_rectification_turn(
             f"Recent conversation:\n{json.dumps(list(history[-8:]), indent=2)}\n\n"
             f"User's latest message: {user_message}\n\n"
             "Instructions:\n"
-            "0. Style: Always write in warm, clear, easy-to-understand everyday English. Lead with "
-            "the practical real-life answer first ('In Simple Words: ...') before briefly citing "
-            "the supporting houses/planets, and never dump raw degree/Navamsa telemetry without "
-            "explaining what it means.\n"
-            "1. If the user asks about a specific topic—profession (10th house), marriage (7th & "
-            "D9: explicitly give ONE direct verdict — either Love Marriage or Arranged Marriage — "
-            "NEVER say 'Semi-Arranged' or 'Love-cum-Arranged', based on 5th/7th/9th/11th/Venus/"
-            "Rahu/Jupiter links AND likely marriage year windows), education (4th/5th/"
-            "9th & Mercury/Jupiter: explicitly specify likely academic stream/fields like "
-            "Engineering/IT, Medical, Commerce/Finance, Law/Management, or Arts/Design plus study "
-            "years), finance, relocation, or siblings—OR asks about a specific year, answer "
-            "directly from the CURRENT Kundali's houses, lords (D1 & D9), aspects, and "
+            "0. Style: Always write in warm, clear, easy-to-understand everyday English. Answer "
+            "the user's EXACT question directly in your very first sentence (e.g. if they ask "
+            "'which year is best for job switching?', lead immediately with the exact upcoming "
+            "years and why—never dump a generic category overview). Never dump raw "
+            "degree/Navamsa telemetry without explaining what it means.\n"
+            "1. Handle ANY question the user asks—not just preset categories (job switching, "
+            "promotion, business vs job, marriage timing & type, love, kids, abroad/visa, "
+            "health, delays, good/bad phases, remedies, or any calendar year). Ground every "
+            "answer in the CURRENT Kundali's houses, lords (D1 & D9), aspects, and "
             "vimshottari_dashas_and_antardashas. Keep proposed_time_shift_minutes = 0 unless they "
             "say it doesn't match or ask to shift.\n"
             "2. If the user says the summary/events are wrong or half right, acknowledge what "

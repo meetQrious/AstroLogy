@@ -1115,7 +1115,10 @@ def _assess_finance_plain(
     return lines
 
 
-def _assess_relocation_plain(chart: KundaliChartData) -> List[str]:
+def _assess_relocation_plain(
+    chart: KundaliChartData,
+    user_message: str = "",
+) -> List[str]:
     h4 = _find_house(chart.houses, 4)
     h9 = _find_house(chart.houses, 9)
     h12 = _find_house(chart.houses, 12)
@@ -1153,14 +1156,34 @@ def _assess_relocation_plain(chart: KundaliChartData) -> List[str]:
             "with occasional travel rather than permanent foreign settlement."
         )
 
+    reloc_windows = find_topic_timing_windows(
+        chart, "relocation", max_windows=3, upcoming_only=True
+    )
+    lower_msg = user_message.lower()
+    if (is_timing_question(user_message) or "when" in lower_msg) and reloc_windows:
+        top_w = reloc_windows[0].split(":")[0]
+        summary = (
+            f"In Simple Words: Your strongest upcoming relocation/travel window is {top_w}"
+            + (f" (followed by {reloc_windows[1].split(':')[0]})" if len(reloc_windows) > 1 else "")
+            + ". "
+            + summary.replace("In Simple Words: ", "")
+        )
+
     dasha_note = _active_dasha_note(chart, (3, 4, 9, 12), ("Rahu", "Moon"), "Relocation")
-    return [
+    lines = [
         f"• {summary}",
         f"• Current Timing: {dasha_note}" if dasha_note else "• Current Timing: Steady.",
+    ]
+    if reloc_windows:
+        lines.append("• Key Relocation / Travel Windows:")
+        for w in reloc_windows:
+            lines.append(f"  - {w}")
+    lines.append(
         f"• Chart Basis: House 12 (foreign/away) in {h12.rashi_name} led by {lord12} "
         f"(in House {lord12_pos.house if lord12_pos else '?'}); "
-        f"House 4 (home) in {h4.rashi_name}; House 9 (long travel) in {h9.rashi_name}.",
-    ]
+        f"House 4 (home) in {h4.rashi_name}; House 9 (long travel) in {h9.rashi_name}."
+    )
+    return lines
 
 
 def _assess_siblings_plain(chart: KundaliChartData) -> List[str]:
@@ -1387,6 +1410,7 @@ def analyze_planet_or_house(chart: KundaliChartData, message: str) -> Optional[s
 def _assess_profession_plain(
     chart: KundaliChartData,
     aspects: Dict[int, List[str]],
+    user_message: str = "",
 ) -> List[str]:
     h10 = _find_house(chart.houses, 10)
     lord10 = RASHI_LORDS[h10.rashi_index]
@@ -1443,18 +1467,60 @@ def _assess_profession_plain(
         if kp:
             karaka_notes.append(f"{k} in House {kp.house} ({kp.rashi_name.split(' ')[0]})")
 
-    lines = [
-        f"• In Simple Words: Your chart naturally fits {sign_trait}, leaning toward "
-        f"{lord_flavor}.{blend_text} {mode_hint} {dasha_note}".strip(),
+    lower_msg = user_message.lower()
+    is_switch_or_timing = is_timing_question(user_message) or any(
+        kw in lower_msg
+        for kw in ("switch", "change job", "job change", "new job", "promotion", "increment")
+    )
+    is_biz_vs_job = any(
+        kw in lower_msg for kw in ("business", "startup", "self employ", "job or")
+    )
+
+    upcoming_prof = find_topic_timing_windows(
+        chart, "profession", max_windows=4, upcoming_only=True
+    )
+    prof_windows = upcoming_prof or find_topic_timing_windows(
+        chart, "profession", max_windows=4, lookback_years=5
+    )
+
+    if is_switch_or_timing and prof_windows:
+        top_win = prof_windows[0].split(":")[0]
+        next_win = prof_windows[1].split(":")[0] if len(prof_windows) > 1 else ""
+        lead_sentence = (
+            f"In Simple Words: Your strongest upcoming window for a job switch or career move is "
+            f"{top_win}"
+            + (f" (with {next_win} as the next key window)" if next_win else "")
+            + f". {dasha_note}".strip()
+        )
+        lines = [f"• {lead_sentence}", "• Best Upcoming Career / Switch Windows:"]
+        for w in prof_windows:
+            lines.append(f"  - {w}")
+        lines.append(
+            f"• Career Indication: House 10 in {h10.rashi_name} (led by {lord10} in House "
+            f"{lord10_pos.house if lord10_pos else '?'}, {mode_hint.lower()}). "
+            f"Key indicators: {', '.join(karaka_notes)}."
+        )
+        return lines
+
+    if is_biz_vs_job:
+        lines = [
+            f"• In Simple Words (Job vs Business): {mode_hint} "
+            f"Your 10th house in {h10.rashi_name} (led by {lord10}) favors {sign_trait}, "
+            f"leaning toward {lord_flavor}. {dasha_note}".strip(),
+        ]
+    else:
+        lines = [
+            f"• In Simple Words: Your chart naturally fits {sign_trait}, leaning toward "
+            f"{lord_flavor}.{blend_text} {mode_hint} {dasha_note}".strip(),
+        ]
+
+    lines.append(
         f"• Career Indication: House 10 in {h10.rashi_name} (led by {lord10} in House "
         f"{lord10_pos.house if lord10_pos else '?'}"
         + (f" with {', '.join(conj_with_10th_lord)}" if conj_with_10th_lord else "")
         + f"; planets in 10th: {', '.join(h10.planets) if h10.planets else 'None'}; "
         f"aspects: {', '.join(aspecting) if aspecting else 'none'}). "
-        f"Key indicators: {', '.join(karaka_notes)}.",
-    ]
-    prof_windows = find_topic_timing_windows(
-        chart, "profession", max_windows=4, lookback_years=5
+        f"Key indicators: {', '.join(karaka_notes)}."
     )
     if prof_windows:
         lines.append("• Key Career Timing Windows:")
@@ -1829,6 +1895,60 @@ def answer_any_kundali_question(
             )
         )
 
+    good_time_keys = (
+        "good time",
+        "best time",
+        "good year",
+        "best year",
+        "upcoming",
+        "future",
+        "next year",
+        "next 2",
+        "next 5",
+        "delay",
+        "struggl",
+        "obstacle",
+        "problem",
+        "bad phase",
+        "tough time",
+    )
+    if any(k in lower for k in good_time_keys):
+        growth_windows = find_topic_timing_windows(
+            chart, "personality", max_windows=4, upcoming_only=True
+        )
+        active_maha = next((m for m in chart.mahadashas if m.is_current), None)
+        active_antar = (
+            next((a for a in active_maha.antardashas if a.is_current), None)
+            if active_maha
+            else None
+        )
+        now_label = (
+            f"{active_maha.lord} Mahadasha / {active_antar.lord} Antardasha"
+            if (active_maha and active_antar)
+            else active_maha.lord
+            if active_maha
+            else "your active cycle"
+        )
+        lines = [
+            f"Upcoming Phase & Timing Outlook for {profile_name} ({chart.lagna.rashi_name} Lagna)",
+            f"• In Simple Words: Right now you are in {now_label}. "
+            + (
+                f"Your strongest upcoming supportive windows are {growth_windows[0].split(':')[0]}"
+                + (
+                    f" and {growth_windows[1].split(':')[0]}."
+                    if len(growth_windows) > 1
+                    else "."
+                )
+                if growth_windows
+                else "Focus on steady consistency through the current cycle."
+            ),
+        ]
+        if growth_windows:
+            lines.append("• Strongest Upcoming Windows:")
+            for w in growth_windows:
+                lines.append(f"  - {w}")
+        return "\n".join(lines)
+
     moon = _find_planet(chart, "Moon")
     active_maha = next((m for m in chart.mahadashas if m.is_current), None)
     active_antar = (
@@ -1864,6 +1984,7 @@ def analyze_topic_from_chart(
     topic: str,
     include_timing_windows: bool = False,
     profile_name: str = "Native",
+    user_message: str = "",
 ) -> str:
     """Build a plain-English, chart-accurate reading for a specific life topic."""
     cfg = _TOPIC_CONFIGS.get(topic, _TOPIC_CONFIGS["personality"])
@@ -1886,13 +2007,13 @@ def analyze_topic_from_chart(
     elif topic == "finance":
         lines.extend(_assess_finance_plain(chart, aspects))
     elif topic == "relocation":
-        lines.extend(_assess_relocation_plain(chart))
+        lines.extend(_assess_relocation_plain(chart, user_message=user_message))
     elif topic == "siblings":
         lines.extend(_assess_siblings_plain(chart))
     elif topic == "personality":
         lines.extend(_assess_personality_plain(chart))
     elif topic == "profession":
-        lines.extend(_assess_profession_plain(chart, aspects))
+        lines.extend(_assess_profession_plain(chart, aspects, user_message=user_message))
     elif topic == "manglik":
         lines.extend(_assess_manglik_plain(chart, aspects))
     elif topic == "spirituality":
