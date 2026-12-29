@@ -1,7 +1,10 @@
 import type {
   BirthProfile,
   BirthProfileInput,
+  KundaliMatchListItem,
+  KundaliMatchResponse,
   KundaliSession,
+  MatchPersonInput,
   PastEventFeedbackItem,
   PlaceCandidate,
   RealMilestoneItem,
@@ -176,5 +179,36 @@ export function matchKundaliMilestones(
   return apiFetch<KundaliSession>(`/api/kundali/sessions/${sessionId}/match-milestones`, {
     method: "POST",
     body: JSON.stringify({ milestones }),
+  });
+}
+
+export function createKundaliMatch(payload: {
+  boy: MatchPersonInput;
+  girl: MatchPersonInput;
+  save_profiles?: boolean;
+}): Promise<KundaliMatchResponse> {
+  return apiFetch<KundaliMatchResponse>("/api/matches", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listKundaliMatches(): Promise<KundaliMatchListItem[]> {
+  return apiFetch<KundaliMatchListItem[]>("/api/matches");
+}
+
+export function getKundaliMatch(matchId: string): Promise<KundaliMatchResponse> {
+  return apiFetch<KundaliMatchResponse>(`/api/matches/${matchId}`);
+}
+
+export function refreshKundaliMatch(matchId: string): Promise<KundaliMatchResponse> {
+  return apiFetch<KundaliMatchResponse>(`/api/matches/${matchId}/refresh`, {
+    method: "POST",
+  });
+}
+
+export function deleteKundaliMatch(matchId: string): Promise<void> {
+  return apiFetch<void>(`/api/matches/${matchId}`, {
+    method: "DELETE",
   });
 }
