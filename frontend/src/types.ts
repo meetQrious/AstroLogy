@@ -166,3 +166,130 @@ export interface KundaliSession {
   created_at: string;
   updated_at: string;
 }
+
+export interface MatchPersonInput {
+  profile_id?: string;
+  name?: string;
+  birth_date?: string;
+  birth_time?: string;
+  place_name?: string;
+  latitude?: number;
+  longitude?: number;
+  timezone_offset?: number;
+  ayanamsa?: string;
+}
+
+export interface MatchPersonSnapshot {
+  name: string;
+  birth_date: string;
+  birth_time: string;
+  place_name: string;
+  latitude: number;
+  longitude: number;
+  timezone_offset: number;
+  ayanamsa: string;
+}
+
+export interface GunaItem {
+  key: string;
+  name: string;
+  sanskrit_name: string;
+  max_points: number;
+  obtained_points: number;
+  boy_value: string;
+  girl_value: string;
+  status: "favorable" | "moderate" | "challenging";
+  description: string;
+  impact: string;
+  has_dosha: boolean;
+  dosha_cancelled: boolean;
+  cancellation_reason?: string | null;
+}
+
+export interface ManglikPersonDetail {
+  status: string;
+  is_manglik: boolean;
+  is_cancelled: boolean;
+  mars_house_from_lagna: number;
+  mars_house_from_moon?: number | null;
+  mars_house_from_venus?: number | null;
+  mars_rashi: string;
+  cancellations: string[];
+}
+
+export interface ManglikComparison {
+  boy: ManglikPersonDetail;
+  girl: ManglikPersonDetail;
+  compatible: boolean;
+  verdict: string;
+  summary: string;
+}
+
+export interface DoshaCheck {
+  name: string;
+  present: boolean;
+  cancelled: boolean;
+  severity: "none" | "low" | "moderate" | "high";
+  detail: string;
+  cancellation_reason?: string | null;
+}
+
+export interface MatchAnalysis {
+  headline: string;
+  verdict: string;
+  verdict_summary: string;
+  relationship_strengths: string[];
+  potential_challenges: string[];
+  emotional_compatibility: string;
+  communication_and_values: string;
+  family_and_longevity: string;
+  dasha_harmony: string;
+  remedies_and_guidance: string[];
+  generated_by: "gemini" | "builtin";
+  fallback_reason?: string | null;
+}
+
+export interface KundaliMatchReport {
+  total_score: number;
+  max_score: number;
+  percentage: number;
+  verdict: string;
+  gunas: GunaItem[];
+  manglik: ManglikComparison;
+  doshas: DoshaCheck[];
+  navamsa_summary: string;
+  boy_moon_summary: string;
+  girl_moon_summary: string;
+  analysis: MatchAnalysis;
+}
+
+export interface KundaliMatchResponse {
+  id: string;
+  boy_profile_id?: string | null;
+  girl_profile_id?: string | null;
+  boy_name: string;
+  girl_name: string;
+  boy_input: MatchPersonSnapshot;
+  girl_input: MatchPersonSnapshot;
+  boy_chart: KundaliChartData;
+  girl_chart: KundaliChartData;
+  total_score: number;
+  max_score: number;
+  verdict: string;
+  report: KundaliMatchReport;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KundaliMatchListItem {
+  id: string;
+  boy_name: string;
+  girl_name: string;
+  total_score: number;
+  max_score: number;
+  percentage: number;
+  verdict: string;
+  manglik_compatible: boolean;
+  created_at: string;
+  updated_at: string;
+}

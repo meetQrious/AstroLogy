@@ -1,5 +1,7 @@
-import { LogOut } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Heart, LogOut, Users } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+
+import { cn } from "../../lib/utils";
 
 export function Logo({ className = "size-9" }: { className?: string }) {
   return (
@@ -17,22 +19,59 @@ interface AppHeaderProps {
 }
 
 export function AppHeader({ email, onLogout, onLogoClick }: AppHeaderProps) {
+  const { pathname } = useLocation();
+  const onProfiles = pathname.startsWith("/profiles") || pathname.startsWith("/kundli");
+  const onMatch = pathname.startsWith("/match");
+
   return (
     <header className="sticky top-3 z-30 mx-auto mt-3 max-w-5xl px-4">
       <div className="flex items-center justify-between gap-3 rounded-full border border-border bg-card/85 py-2 pr-2 pl-4 shadow-[var(--shadow-soft)] backdrop-blur-xl">
-        <Link
-          to="/profiles"
-          onClick={onLogoClick}
-          className="group flex min-w-0 items-center gap-2.5 text-primary"
-        >
-          <Logo className="size-8 shrink-0 transition-transform duration-700 group-hover:rotate-180" />
-          <span className="font-display text-2xl leading-none font-semibold text-gold">AstroLogy</span>
-          <span className="eyebrow ml-2 hidden border-l border-border pl-3 md:block">
-            Kundali &amp; AI Rectification
-          </span>
-        </Link>
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="hidden truncate text-sm text-muted-foreground sm:block">{email}</span>
+        <div className="flex min-w-0 items-center gap-4">
+          <Link
+            to="/profiles"
+            onClick={onLogoClick}
+            className="group flex min-w-0 items-center gap-2.5 text-primary"
+          >
+            <Logo className="size-8 shrink-0 transition-transform duration-700 group-hover:rotate-180" />
+            <span className="font-display text-2xl leading-none font-semibold text-gold">AstroLogy</span>
+          </Link>
+          <nav className="hidden items-center gap-1 border-l border-border pl-3 sm:flex" aria-label="Main navigation">
+            <Link
+              to="/profiles"
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors",
+                onProfiles
+                  ? "bg-primary/15 font-medium text-primary"
+                  : "text-muted-foreground hover:text-primary",
+              )}
+            >
+              <Users className="size-3.5" /> Profiles
+            </Link>
+            <Link
+              to="/match"
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors",
+                onMatch
+                  ? "bg-primary/15 font-medium text-primary"
+                  : "text-muted-foreground hover:text-primary",
+              )}
+            >
+              <Heart className="size-3.5" /> Match Kundali
+            </Link>
+          </nav>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <Link
+            to="/match"
+            className={cn(
+              "rounded-full border border-border px-2.5 py-1.5 text-xs sm:hidden",
+              onMatch ? "border-primary/50 text-primary" : "text-muted-foreground",
+            )}
+            aria-label="Match Kundali"
+          >
+            <Heart className="size-3.5" />
+          </Link>
+          <span className="hidden truncate text-sm text-muted-foreground md:block">{email}</span>
           <button
             type="button"
             onClick={onLogout}

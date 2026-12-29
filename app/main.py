@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 import app.models  # noqa: F401
-from app.api.routes import auth, birth_profiles, health, kundali, places
+from app.api.routes import auth, birth_profiles, health, kundali, matches, places
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import engine
@@ -47,6 +47,7 @@ def create_app(public_dir: Optional[Path] = None) -> FastAPI:
     application.include_router(birth_profiles.router)
     application.include_router(places.router)
     application.include_router(kundali.router)
+    application.include_router(matches.router)
 
     @application.get("/{full_path:path}", include_in_schema=False)
     async def serve_frontend(full_path: str) -> FileResponse:

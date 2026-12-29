@@ -7,6 +7,7 @@ import { CosmicLoader } from "./components/astro/CosmicLoader";
 import { Starfield } from "./components/astro/Starfield";
 import { DashboardPage } from "./components/DashboardPage";
 import { KundaliWorkspace } from "./components/KundaliWorkspace";
+import { MatchPage } from "./components/MatchPage";
 import { Toaster } from "./components/ui/Toaster";
 import type { UserProfile } from "./types";
 
@@ -74,6 +75,26 @@ export function App() {
               element={
                 user ? (
                   <KundaliWorkspace user={user} onLogout={handleLogout} />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+            <Route
+              path="/match"
+              element={
+                user ? (
+                  <MatchPage user={user} onLogout={handleLogout} />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+            <Route
+              path="/match/:matchId"
+              element={
+                user ? (
+                  <MatchPage user={user} onLogout={handleLogout} />
                 ) : (
                   <Navigate to="/login" replace />
                 )
