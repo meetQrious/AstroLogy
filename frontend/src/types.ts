@@ -293,3 +293,83 @@ export interface KundaliMatchListItem {
   created_at: string;
   updated_at: string;
 }
+
+export type HoroscopePeriod = "daily" | "weekly" | "monthly" | "yearly";
+
+export interface CategoryForecast {
+  score: number;
+  label: string;
+  summary: string;
+}
+
+export interface LuckyDetails {
+  number: number;
+  color_name: string;
+  color_hex: string;
+  secondary_color: string;
+  auspicious_time: string;
+  ruling_planet: string;
+  mood: string;
+}
+
+export interface TransitSummary {
+  planet: string;
+  sign_name: string;
+  house_from_sign: number;
+  retrograde: boolean;
+}
+
+export interface HoroscopePrediction {
+  headline: string;
+  overview: string;
+  overall_score: number;
+  love: CategoryForecast;
+  career: CategoryForecast;
+  health: CategoryForecast;
+  finance: CategoryForecast;
+  lucky: LuckyDetails;
+  remedy: string;
+  tip_of_period: string;
+  generated_by: "gemini" | "builtin";
+  fallback_reason?: string | null;
+}
+
+export interface HoroscopeResponse {
+  rashi_index: number;
+  sanskrit_name: string;
+  english_name: string;
+  period_type: HoroscopePeriod;
+  period_key: string;
+  date_label: string;
+  ayanamsa: string;
+  cached: boolean;
+  transits: TransitSummary[];
+  prediction: HoroscopePrediction;
+  generated_at: string;
+}
+
+export interface HoroscopeSignOverview {
+  rashi_index: number;
+  sanskrit_name: string;
+  english_name: string;
+  overall_score: number;
+  mood: string;
+  headline: string;
+  lucky_number: number;
+  lucky_color: string;
+  lucky_color_hex: string;
+  love_score: number;
+  career_score: number;
+  health_score: number;
+  finance_score: number;
+  generated_by: "gemini" | "builtin";
+  cached: boolean;
+}
+
+export interface HoroscopeOverviewResponse {
+  period_type: HoroscopePeriod;
+  period_key: string;
+  date_label: string;
+  ayanamsa: string;
+  signs: HoroscopeSignOverview[];
+}

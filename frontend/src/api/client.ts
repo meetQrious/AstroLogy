@@ -1,6 +1,9 @@
 import type {
   BirthProfile,
   BirthProfileInput,
+  HoroscopeOverviewResponse,
+  HoroscopePeriod,
+  HoroscopeResponse,
   KundaliMatchListItem,
   KundaliMatchResponse,
   KundaliSession,
@@ -211,4 +214,31 @@ export function deleteKundaliMatch(matchId: string): Promise<void> {
   return apiFetch<void>(`/api/matches/${matchId}`, {
     method: "DELETE",
   });
+}
+
+export function getHoroscopeOverview(
+  period: HoroscopePeriod,
+  dateOffset = 0,
+): Promise<HoroscopeOverviewResponse> {
+  const params = new URLSearchParams({
+    period,
+    date_offset: String(dateOffset),
+  });
+  return apiFetch<HoroscopeOverviewResponse>(`/api/horoscope/overview?${params.toString()}`);
+}
+
+export function getHoroscope(
+  period: HoroscopePeriod,
+  options: { sign?: number; profileId?: string; dateOffset?: number },
+): Promise<HoroscopeResponse> {
+  const params = new URLSearchParams();
+  if (options.profileId) {
+    params.set("profile_id", options.profileId);
+  } else if (options.sign !== undefined) {
+    params.set("sign", String(options.sign));
+  }
+  if (options.dateOffset) {
+    params.set("date_offset", String(options.dateOffset));
+  }
+  return apiFetch<HoroscopeResponse>(`/api/horoscope/${period}?${params.toString()}`);
 }
