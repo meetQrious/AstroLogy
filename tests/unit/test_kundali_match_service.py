@@ -89,3 +89,18 @@ async def test_build_match_report_builtin_fallback(monkeypatch):
     assert "Rohan" in report.analysis.headline
     assert "Ananya" in report.analysis.headline
     assert len(report.analysis.remedies_and_guidance) >= 2
+
+
+@pytest.mark.asyncio
+async def test_match_is_100_percent_deterministic_for_same_pair(monkeypatch):
+    from app.core import config
+
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "gemini_api_key", None)
+
+    boy = _chart(date(1995, 6, 15), time(10, 30))
+    girl = _chart(date(1997, 3, 22), time(16, 15), lat=19.0760, lon=72.8777)
+
+    r1 = await kundali_match_service.build_match_report("Rohan", "Ananya", boy, girl)
+    r2 = await kundali_match_service.build_match_report("Rohan", "Ananya", boy, girl)
+    assert r1.model_dump() == r2.model_dump()
