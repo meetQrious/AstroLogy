@@ -87,7 +87,7 @@ def get_metrics_snapshot() -> Dict[str, int | float]:
 
 
 def _redis_key(rashi_index: int, period_type: str, period_key: str, ayanamsa: str) -> str:
-    return f"horoscope:v1:{ayanamsa}:{period_type}:{period_key}:{rashi_index}"
+    return f"horoscope:v2:{ayanamsa}:{period_type}:{period_key}:{rashi_index}"
 
 
 def reset_metrics() -> None:
@@ -141,6 +141,26 @@ _BENEFIC_HOUSES: Dict[str, set[int]] = {
     "Ketu": {3, 6, 10, 11},
 }
 
+# Classical Parashari / Phaladeepika Vedha (obstruction) house mapping:
+# planet -> {benefic_house: obstructing_house}
+# Exemptions: Sun-Saturn and Moon-Mercury do NOT cause mutual Vedha.
+_VEDHA_TABLE: Dict[str, Dict[int, int]] = {
+    "Sun": {3: 9, 6: 12, 10: 4, 11: 5},
+    "Moon": {1: 5, 3: 9, 6: 12, 7: 2, 10: 4, 11: 8},
+    "Mars": {3: 12, 6: 9, 11: 5},
+    "Mercury": {2: 5, 4: 3, 6: 9, 8: 1, 10: 8, 11: 12},
+    "Jupiter": {2: 12, 5: 4, 7: 3, 9: 10, 11: 8},
+    "Venus": {1: 8, 2: 7, 3: 1, 4: 10, 5: 9, 8: 5, 9: 11, 11: 6, 12: 3},
+    "Saturn": {3: 12, 6: 9, 11: 5},
+}
+_VEDHA_EXEMPT_PAIRS = {frozenset({"Sun", "Saturn"}), frozenset({"Moon", "Mercury"})}
+
+_SIGN_DIGNITY_POINTS: Dict[str, Tuple[int, str]] = {
+    "exalted": (4, "exalted"),
+    "own sign": (3, "own sign"),
+    "debilitated": (-4, "debilitated"),
+}
+
 _DOMAIN_DRIVERS: Dict[str, Tuple[Tuple[str, ...], set[int]]] = {
     "love": (("Venus", "Moon", "Jupiter"), {1, 5, 7, 11}),
     "career": (("Sun", "Saturn", "Mercury", "Mars"), {3, 6, 10, 11}),
@@ -186,7 +206,7 @@ def _resolve_period(
 
     if period_type == "daily":
         ref = base + timedelta(days=offset)
-        return ref.isoformat(), ref, ref.strftime("%A, %d %B %Y")
+        return ref.isoformat(), ref, ref.strftime("%A, %d-%m-%Y")
 
     if period_type == "weekly":
         ref = base + timedelta(weeks=offset)
@@ -194,7 +214,8 @@ def _resolve_period(
         week_start = ref - timedelta(days=ref.weekday())
         week_end = week_start + timedelta(days=6)
         label = (
-            f"Week {iso_week} · {week_start.strftime('%d %b')} – {week_end.strftime('%d %b %Y')}"
+            f"Week {iso_week} · {week_start.strftime('%d-%m-%Y')} – "
+            f"{week_end.strftime('%d-%m-%Y')}"
         )
         return f"{iso_year}-W{iso_week:02d}", week_start + timedelta(days=3), label
 
@@ -279,48 +300,181 @@ def _score_label(score: int) -> str:
     return "Needs Care"
 
 
+def _analyze_gochar_factors(
+    transits: List[TransitSummary],
+    rashi_index: int,
+) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, Optional[str]]]:
+    """Extract real classical Gochar flags, Vedha obstructions, dignity & basis notes."""
+    by_planet = {t.planet: t for t in transits}
+    house_occupants: Dict[int, List[str]] = {h: [] for h in range(1, 13)}
+    for t in transits:
+        house_occupants[t.house_from_sign].append(t.planet)
+
+    # 1. Classical Vedha obstruction check
+    vedha_status: Dict[str, str] = {}
+    for planet, mapping in _VEDHA_TABLE.items():
+        t = by_planet[planet]
+        if t.house_from_sign not in mapping:
+            continue
+        obstruct_h = mapping[t.house_from_sign]
+        blockers = [
+            p
+            for p in house_occupants[obstruct_h]
+            if p != planet and frozenset({planet, p}) not in _VEDHA_EXEMPT_PAIRS
+        ]
+        if blockers:
+            vedha_status[planet] = f"Vedha by {', '.join(blockers)} (H{obstruct_h})"
+
+    # 2. Planetary sign dignity (exalted / own sign / debilitated)
+    dignities: Dict[str, Optional[str]] = {}
+    for t in transits:
+        p_rashi = (rashi_index + t.house_from_sign - 1) % 12
+        dignities[t.planet] = (
+            None
+            if t.planet in ("Rahu", "Ketu")
+            else vedic_analysis._planet_dignity_label(t.planet, p_rashi)
+        )
+
+    # 3. Special Vedic transit flags (Chandrashtama, Sade Sati, Dhaiya)
+    flags: List[str] = []
+    basis: List[str] = []
+    moon_h = by_planet["Moon"].house_from_sign
+    sat_h = by_planet["Saturn"].house_from_sign
+    jup_h = by_planet["Jupiter"].house_from_sign
+    ven_t = by_planet["Venus"]
+
+    if moon_h == 8:
+        flags.append("Chandrashtama (Moon in 8th)")
+        basis.append(
+            "Moon transits the 8th house (Chandrashtama) — pace decisions carefully and rest well."
+        )
+    elif moon_h in _BENEFIC_HOUSES["Moon"]:
+        basis.append(
+            f"Moon transits a supportive {moon_h}th house ({by_planet['Moon'].sign_name})."
+        )
+
+    if sat_h == 12:
+        flags.append("Shani Sade Sati (Rising)")
+        basis.append("Saturn in 12th from Moon — Sade Sati Phase 1 (disciplined transition).")
+    elif sat_h == 1:
+        flags.append("Shani Sade Sati (Peak)")
+        basis.append("Saturn transits over natal Moon — Sade Sati Peak (patience & steady effort).")
+    elif sat_h == 2:
+        flags.append("Shani Sade Sati (Setting)")
+        basis.append("Saturn in 2nd from Moon — Sade Sati final phase (consolidation).")
+    elif sat_h == 4:
+        flags.append("Shani Dhaiya (4th)")
+        basis.append("Saturn in 4th from Moon (Ardhashtama / Dhaiya) — steady focus on home/work.")
+    elif sat_h == 8:
+        flags.append("Ashtama Shani (8th)")
+        basis.append("Saturn in 8th from Moon (Ashtama Dhaiya) — avoid shortcuts and hasty risks.")
+    elif sat_h in _BENEFIC_HOUSES["Saturn"]:
+        basis.append(
+            f"Saturn in favorable {sat_h}th house supports long-term career & stability."
+        )
+
+    if jup_h in _BENEFIC_HOUSES["Jupiter"]:
+        v_note = f" ({vedha_status['Jupiter']})" if "Jupiter" in vedha_status else ""
+        basis.append(
+            f"Jupiter transits auspicious {jup_h}th house ({by_planet['Jupiter'].sign_name})"
+            f"{v_note}."
+        )
+    else:
+        basis.append(
+            f"Jupiter transits {jup_h}th house ({by_planet['Jupiter'].sign_name}) — growth "
+            "comes through patience and preparation."
+        )
+
+    if dignities.get("Venus") in ("exalted", "own sign"):
+        flags.append(f"Venus Strong ({dignities['Venus'].title()})")
+        basis.append(
+            f"Venus is {dignities['Venus']} in {ven_t.sign_name} (H{ven_t.house_from_sign}), "
+            "boosting harmony, comfort, and financial grace."
+        )
+    if dignities.get("Jupiter") in ("exalted", "own sign"):
+        flags.append(f"Jupiter Strong ({dignities['Jupiter'].title()})")
+
+    for planet in ("Sun", "Mars", "Mercury", "Venus", "Jupiter", "Saturn"):
+        if planet in vedha_status:
+            basis.append(
+                f"{planet} in H{by_planet[planet].house_from_sign} has partial "
+                f"{vedha_status[planet]}."
+            )
+
+    return flags, basis[:6], vedha_status, dignities
+
+
 def _compute_scores(
     transits: List[TransitSummary],
     period_type: HoroscopePeriod,
     rashi_index: int,
     ref_date: date,
 ) -> Dict[str, int]:
-    """Compute realistic deterministic Gochar scores (48..95) for each life domain."""
-    by_planet = {t.planet: t for t in transits}
-    moon_h = by_planet["Moon"].house_from_sign
+    """Compute 100% deterministic Vedic Gochar scores with zero random drift.
 
-    # Period-specific planetary weights (Moon drives daily; Jupiter/Saturn dominate yearly)
+    Uses classical benefic/malefic houses from Moon sign, Parashari Vedha
+    obstruction, planetary sign dignity, Chandrashtama, Sade Sati, and Dhaiya.
+    """
+    del ref_date  # strictly driven by actual astronomical positions, zero hash jitter
+    by_planet = {t.planet: t for t in transits}
+    _, _, vedha_status, dignities = _analyze_gochar_factors(transits, rashi_index)
+
+    moon_h = by_planet["Moon"].house_from_sign
+    sat_h = by_planet["Saturn"].house_from_sign
+    jup_h = by_planet["Jupiter"].house_from_sign
+    sun_h = by_planet["Sun"].house_from_sign
+    mer_h = by_planet["Mercury"].house_from_sign
+
+    # Period-specific planetary emphasis (strictly classical astronomy)
     if period_type == "daily":
-        period_boost = 6 if moon_h in _BENEFIC_HOUSES["Moon"] else (-4 if moon_h in (8, 12) else 1)
+        period_boost = 7 if moon_h in _BENEFIC_HOUSES["Moon"] else (-9 if moon_h == 8 else -3)
     elif period_type == "weekly":
-        mer_good = by_planet["Mercury"].house_from_sign in _BENEFIC_HOUSES["Mercury"]
-        period_boost = 4 if mer_good else 0
+        period_boost = 5 if mer_h in _BENEFIC_HOUSES["Mercury"] else -2
+        if moon_h == 8:
+            period_boost -= 4
     elif period_type == "monthly":
-        period_boost = 5 if by_planet["Sun"].house_from_sign in _BENEFIC_HOUSES["Sun"] else -2
+        period_boost = 6 if sun_h in _BENEFIC_HOUSES["Sun"] else -3
+        if sun_h in vedha_status:
+            period_boost -= 3
     else:
-        jup_h = by_planet["Jupiter"].house_from_sign
-        sat_h = by_planet["Saturn"].house_from_sign
-        period_boost = (7 if jup_h in _BENEFIC_HOUSES["Jupiter"] else -2) + (
-            4 if sat_h in _BENEFIC_HOUSES["Saturn"] else -3
+        period_boost = (8 if jup_h in _BENEFIC_HOUSES["Jupiter"] else -3) + (
+            6 if sat_h in _BENEFIC_HOUSES["Saturn"] else (-6 if sat_h in (1, 4, 8, 12) else -1)
         )
+        if jup_h in vedha_status:
+            period_boost -= 3
 
     scores: Dict[str, int] = {}
     for domain, (drivers, good_houses) in _DOMAIN_DRIVERS.items():
-        pts = 63 + period_boost
+        pts = 62 + period_boost
         for idx, planet in enumerate(drivers):
             t = by_planet[planet]
             weight = 6 if idx == 0 else (4 if idx == 1 else 3)
             if t.house_from_sign in _BENEFIC_HOUSES[planet]:
-                pts += weight
+                # Classical Vedha reduces benefic transit yield by ~50%
+                pts += weight // 2 if planet in vedha_status else weight
             elif t.house_from_sign in (8, 12):
                 pts -= weight
             if t.house_from_sign in good_houses:
                 pts += 2
+
+            # Apply real planetary dignity (exalted / own / debilitated)
+            dig = dignities.get(planet)
+            if dig in _SIGN_DIGNITY_POINTS:
+                pts += _SIGN_DIGNITY_POINTS[dig][0]
+
+            # Retrograde nuance (strong effort/delays in fast/outer motion)
             if t.retrograde and planet not in ("Rahu", "Ketu"):
                 pts -= 1
-        # Tiny deterministic spread across signs so adjacent days feel alive yet grounded
-        drift = ((rashi_index * 7 + ref_date.toordinal() + len(domain) * 3) % 9) - 4
-        scores[domain] = max(48, min(95, pts + drift))
+
+        # Specific classical domain modifiers
+        if domain == "health" and moon_h == 8:
+            pts -= 6  # Chandrashtama impacts health/stamina
+        if domain == "career" and sat_h in (1, 8, 12):
+            pts -= 3  # Sade Sati / Ashtama Shani adds workload & patience requirement
+        if domain == "love" and by_planet["Venus"].house_from_sign in _BENEFIC_HOUSES["Venus"]:
+            pts += 2
+
+        scores[domain] = max(42, min(95, pts))
 
     scores["overall"] = round(sum(scores.values()) / 4)
     return scores
@@ -394,6 +548,7 @@ def _build_builtin_prediction(
 ) -> HoroscopePrediction:
     sa, en = kundali_service.RASHIS[rashi_index]
     by_planet = {t.planet: t for t in transits}
+    special_flags, basis_notes, _, _ = _analyze_gochar_factors(transits, rashi_index)
     horizon = _horizon_word(period_type)
     jup_h = by_planet["Jupiter"].house_from_sign
     sat_h = by_planet["Saturn"].house_from_sign
@@ -477,6 +632,8 @@ def _build_builtin_prediction(
         lucky=lucky,
         remedy=_SIGN_REMEDIES[lucky.ruling_planet],
         tip_of_period=tip,
+        special_flags=special_flags,
+        basis_notes=basis_notes,
         generated_by="builtin",
         fallback_reason=fallback_reason,
     )
@@ -500,21 +657,28 @@ async def _generate_prediction(
         )
 
     sa, en = kundali_service.RASHIS[rashi_index]
+    special_flags, basis_notes, _, _ = _analyze_gochar_factors(transits, rashi_index)
     transit_summary = [t.model_dump() for t in transits]
     prompt = (
-        f"You are an insightful, warm Vedic astrologer writing a {period_type} horoscope "
+        f"You are an expert Vedic astrologer writing a strictly grounded {period_type} horoscope "
         f"for {sa} ({en}) Moon Sign (Rashi) for {date_label}.\n"
-        f"Current sidereal Gochar transits relative to {sa} ({en}):\n"
+        f"Current sidereal Gochar transits (EXACT Swiss Ephemeris positions):\n"
         f"{json.dumps(transit_summary, indent=2)}\n"
+        f"Verified Classical Astrological Flags (Chandrashtama / Sade Sati / Dhaiya / Dignity): "
+        f"{json.dumps(special_flags)}\n"
+        f"Verified Astrological Basis (Vedha & house activations): "
+        f"{json.dumps(basis_notes)}\n"
         f"Pre-computed domain scores (match this tone strictly): {json.dumps(scores)}\n"
         f"Lucky color: {lucky.color_name}, Lucky number: {lucky.number}, "
         f"Ruling planet: {lucky.ruling_planet}\n\n"
-        "Rules:\n"
+        "Strict Grounding Rules:\n"
+        "- Base EVERY insight ONLY on the verified transits, flags, and scores above. "
+        "NEVER invent planetary positions, eclipses, or events not present in the JSON.\n"
+        "- If Chandrashtama, Sade Sati, or Dhaiya is listed in flags, reflect its practical "
+        "theme constructively (patience, steady routine, avoiding hasty risks).\n"
         "- Write in warm, natural everyday English with ZERO markdown ('**' or '#').\n"
-        "- Avoid heavy Sanskrit/technical jargon inside the advice (no '8th house', 'retrograde', "
-        "or 'aspect'). Focus on real-world clarity and actionable guidance.\n"
         "- Keep 'mood' very short (2-3 words max, e.g. 'Calm & Focused').\n"
-        "- Keep each category concise (1-2 crisp sentences)."
+        "- Avoid raw Sanskrit jargon inside the advice. Keep each category 1-2 crisp sentences."
     )
     try:
         raw = await asyncio.wait_for(
@@ -556,6 +720,8 @@ async def _generate_prediction(
                     lucky=updated_lucky,
                     remedy=parsed.remedy,
                     tip_of_period=parsed.tip_of_period,
+                    special_flags=special_flags,
+                    basis_notes=basis_notes,
                     generated_by="gemini",
                 ),
                 False,
@@ -703,7 +869,7 @@ async def get_horoscope(
                 HoroscopeCache.ayanamsa == norm_ayanamsa,
             )
         )
-        if row is not None:
+        if row is not None and (row.prediction_json or {}).get("basis_notes"):
             _METRICS["db_hits"] += 1
             resp = _row_to_response(row, date_label=date_label, cached=True)
             _mem_set(cache_key, resp, _MEMORY_TTL_SECONDS)
@@ -750,32 +916,41 @@ async def get_horoscope(
             )
             return resp
 
-        new_row = HoroscopeCache(
-            rashi_index=rashi_index,
-            period_type=period_type,
-            period_key=period_key,
-            ayanamsa=norm_ayanamsa,
-            transits_json={"items": [t.model_dump() for t in transits]},
-            prediction_json=prediction.model_dump(mode="json"),
-            generated_by=prediction.generated_by,
-        )
-        db.add(new_row)
-        try:
+        # Update existing pre-v2 DB row cleanly if present; otherwise insert new row
+        if row is not None:
+            row.transits_json = {"items": [t.model_dump() for t in transits]}
+            row.prediction_json = prediction.model_dump(mode="json")
+            row.generated_by = prediction.generated_by
             await db.commit()
-            await db.refresh(new_row)
-            resp = _row_to_response(new_row, date_label=date_label, cached=False)
-        except IntegrityError:
-            await db.rollback()
-            existing = await db.scalar(
-                select(HoroscopeCache).where(
-                    HoroscopeCache.rashi_index == rashi_index,
-                    HoroscopeCache.period_type == period_type,
-                    HoroscopeCache.period_key == period_key,
-                    HoroscopeCache.ayanamsa == norm_ayanamsa,
-                )
+            await db.refresh(row)
+            resp = _row_to_response(row, date_label=date_label, cached=False)
+        else:
+            new_row = HoroscopeCache(
+                rashi_index=rashi_index,
+                period_type=period_type,
+                period_key=period_key,
+                ayanamsa=norm_ayanamsa,
+                transits_json={"items": [t.model_dump() for t in transits]},
+                prediction_json=prediction.model_dump(mode="json"),
+                generated_by=prediction.generated_by,
             )
-            if existing is not None:
-                resp = _row_to_response(existing, date_label=date_label, cached=True)
+            db.add(new_row)
+            try:
+                await db.commit()
+                await db.refresh(new_row)
+                resp = _row_to_response(new_row, date_label=date_label, cached=False)
+            except IntegrityError:
+                await db.rollback()
+                existing = await db.scalar(
+                    select(HoroscopeCache).where(
+                        HoroscopeCache.rashi_index == rashi_index,
+                        HoroscopeCache.period_type == period_type,
+                        HoroscopeCache.period_key == period_key,
+                        HoroscopeCache.ayanamsa == norm_ayanamsa,
+                    )
+                )
+                if existing is not None:
+                    resp = _row_to_response(existing, date_label=date_label, cached=True)
 
         _mem_set(cache_key, resp, _MEMORY_TTL_SECONDS)
         await shared_cache.set_json(r_key, resp.model_dump(mode="json"), _REDIS_TTL_SECONDS)
@@ -805,7 +980,7 @@ async def get_all_signs_overview(
     cards: List[HoroscopeSignOverview] = []
     for idx, (sa, en) in enumerate(kundali_service.RASHIS):
         row = by_sign.get(idx)
-        if row is not None:
+        if row is not None and (row.prediction_json or {}).get("basis_notes"):
             pred = HoroscopePrediction.model_validate(row.prediction_json)
             cards.append(
                 HoroscopeSignOverview(

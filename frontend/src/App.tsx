@@ -9,6 +9,7 @@ import { DashboardPage } from "./components/DashboardPage";
 import { HoroscopePage } from "./components/HoroscopePage";
 import { KundaliWorkspace } from "./components/KundaliWorkspace";
 import { MatchPage } from "./components/MatchPage";
+import { PanchangPage } from "./components/PanchangPage";
 import { Toaster } from "./components/ui/Toaster";
 import type { UserProfile } from "./types";
 
@@ -106,6 +107,16 @@ export function App() {
               element={
                 user ? (
                   <HoroscopePage user={user} onLogout={handleLogout} />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+            <Route
+              path="/panchang"
+              element={
+                user ? (
+                  <PanchangPage user={user} onLogout={handleLogout} />
                 ) : (
                   <Navigate to="/login" replace />
                 )

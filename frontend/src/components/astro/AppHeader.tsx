@@ -1,4 +1,4 @@
-import { Heart, LogOut, Sun, Users } from "lucide-react";
+import { CalendarDays, Heart, LogOut, Sun, Users } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { cn } from "../../lib/utils";
@@ -23,6 +23,7 @@ export function AppHeader({ email, onLogout, onLogoClick }: AppHeaderProps) {
   const onProfiles = pathname.startsWith("/profiles") || pathname.startsWith("/kundli");
   const onMatch = pathname.startsWith("/match");
   const onHoroscope = pathname.startsWith("/horoscope");
+  const onPanchang = pathname.startsWith("/panchang");
 
   return (
     <header className="sticky top-3 z-30 mx-auto mt-3 max-w-5xl px-4">
@@ -70,9 +71,30 @@ export function AppHeader({ email, onLogout, onLogoClick }: AppHeaderProps) {
             >
               <Sun className="size-3.5" /> Horoscope
             </Link>
+            <Link
+              to="/panchang"
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm transition-colors",
+                onPanchang
+                  ? "bg-primary/15 font-medium text-primary"
+                  : "text-muted-foreground hover:text-primary",
+              )}
+            >
+              <CalendarDays className="size-3.5" /> Panchang
+            </Link>
           </nav>
         </div>
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <Link
+            to="/panchang"
+            className={cn(
+              "rounded-full border border-border px-2.5 py-1.5 text-xs sm:hidden",
+              onPanchang ? "border-primary/50 text-primary" : "text-muted-foreground",
+            )}
+            aria-label="Panchang"
+          >
+            <CalendarDays className="size-3.5" />
+          </Link>
           <Link
             to="/horoscope"
             className={cn(

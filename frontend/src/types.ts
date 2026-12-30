@@ -330,6 +330,8 @@ export interface HoroscopePrediction {
   lucky: LuckyDetails;
   remedy: string;
   tip_of_period: string;
+  special_flags?: string[];
+  basis_notes?: string[];
   generated_by: "gemini" | "builtin";
   fallback_reason?: string | null;
 }
@@ -372,4 +374,161 @@ export interface HoroscopeOverviewResponse {
   date_label: string;
   ayanamsa: string;
   signs: HoroscopeSignOverview[];
+}
+
+export type CalendarSystem = "amanta" | "purnimanta";
+export type FestivalCategory = "festival" | "vrat" | "holiday" | "lunar";
+export type ChoghadiyaQuality = "good" | "neutral" | "avoid";
+export type MuhuratCategory =
+  | "marriage"
+  | "griha_pravesh"
+  | "vehicle"
+  | "business"
+  | "naming";
+
+export interface PanchangLimb {
+  number: number;
+  name: string;
+  paksha?: string | null;
+  ends_at: string;
+  ends_at_iso: string;
+  next_name?: string | null;
+}
+
+export interface PanchangTimeWindow {
+  name: string;
+  quality: "auspicious" | "inauspicious";
+  start: string;
+  end: string;
+  start_iso: string;
+  end_iso: string;
+  note?: string | null;
+}
+
+export interface ChoghadiyaSlot {
+  index: number;
+  period: "day" | "night";
+  name: string;
+  quality: ChoghadiyaQuality;
+  ruler: string;
+  start: string;
+  end: string;
+  start_iso: string;
+  end_iso: string;
+}
+
+export interface HinduDateInfo {
+  calendar_system: CalendarSystem;
+  lunar_month: string;
+  lunar_month_index: number;
+  paksha: "Shukla Paksha" | "Krishna Paksha";
+  tithi_number: number;
+  tithi_name: string;
+  vikram_samvat: number;
+  shaka_samvat: number;
+  adhika_masa: boolean;
+  moon_rashi: string;
+  sun_rashi: string;
+}
+
+export interface FestivalItem {
+  date: string;
+  weekday: string;
+  name: string;
+  category: FestivalCategory;
+  description: string;
+  tithi_label?: string | null;
+}
+
+export interface DailyPanchangResponse {
+  date: string;
+  weekday: string;
+  place_name: string;
+  latitude: number;
+  longitude: number;
+  timezone_offset: number;
+  ayanamsa: string;
+  calendar_system: CalendarSystem;
+  cached: boolean;
+  sunrise: string;
+  sunset: string;
+  next_sunrise: string;
+  moonrise?: string | null;
+  moonset?: string | null;
+  day_duration: string;
+  hindu_date: HinduDateInfo;
+  tithi: PanchangLimb;
+  nakshatra: PanchangLimb;
+  yoga: PanchangLimb;
+  karana: PanchangLimb;
+  second_karana?: PanchangLimb | null;
+  abhijit_muhurat: PanchangTimeWindow;
+  rahu_kaal: PanchangTimeWindow;
+  yamaganda: PanchangTimeWindow;
+  gulika_kaal: PanchangTimeWindow;
+  day_choghadiya: ChoghadiyaSlot[];
+  night_choghadiya: ChoghadiyaSlot[];
+  festivals: FestivalItem[];
+}
+
+export interface CalendarDayCell {
+  date: string;
+  day: number;
+  weekday: string;
+  lunar_month: string;
+  paksha: "Shukla" | "Krishna";
+  tithi_number: number;
+  tithi_short: string;
+  tithi_full: string;
+  nakshatra_name: string;
+  is_purnima: boolean;
+  is_amavasya: boolean;
+  is_ekadashi: boolean;
+  festivals: FestivalItem[];
+}
+
+export interface HinduCalendarResponse {
+  year: number;
+  month: number;
+  month_label: string;
+  place_name: string;
+  calendar_system: CalendarSystem;
+  vikram_samvat: number;
+  shaka_samvat: number;
+  lunar_months_covered: string[];
+  days: CalendarDayCell[];
+  cached: boolean;
+}
+
+export interface FestivalsListResponse {
+  year: number;
+  month?: number | null;
+  place_name: string;
+  calendar_system: CalendarSystem;
+  festivals: FestivalItem[];
+  cached: boolean;
+}
+
+export interface AuspiciousDateItem {
+  date: string;
+  weekday: string;
+  tithi_name: string;
+  paksha: string;
+  nakshatra_name: string;
+  window_start: string;
+  window_end: string;
+  quality_score: number;
+  reason: string;
+}
+
+export interface AuspiciousDatesResponse {
+  category: MuhuratCategory;
+  category_label: string;
+  year: number;
+  month: number;
+  month_label: string;
+  place_name: string;
+  calendar_system: CalendarSystem;
+  dates: AuspiciousDateItem[];
+  cached: boolean;
 }

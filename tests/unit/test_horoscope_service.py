@@ -78,3 +78,25 @@ def test_sky_positions_and_scores_valid_for_all_12_signs():
             lucky = horoscope_service._compute_lucky(sign, period, ref, scores["overall"])
             assert 1 <= lucky.number <= 9
             assert lucky.color_hex.startswith("#")
+
+
+def test_real_gochar_flags_chandrashtama_and_sade_sati():
+    # On 30-12-2026 (Lahiri): Moon in Virgo (5), Saturn in Pisces (11), Venus in Libra (6)
+    sky = horoscope_service._compute_sky_positions(date(2026, 12, 30), "LAHIRI")
+
+    # Aquarius (10): Moon in 8th -> Chandrashtama + Saturn in 2nd -> Sade Sati (Setting)
+    aq_transits = horoscope_service._build_transits_for_sign(sky, 10)
+    aq_flags, aq_basis, _, _ = horoscope_service._analyze_gochar_factors(aq_transits, 10)
+    assert any("Chandrashtama" in f for f in aq_flags)
+    assert any("Sade Sati" in f for f in aq_flags)
+    assert len(aq_basis) >= 2
+
+    # Pisces (11): Saturn in 1st -> Sade Sati (Peak)
+    pi_transits = horoscope_service._build_transits_for_sign(sky, 11)
+    pi_flags, _, _, _ = horoscope_service._analyze_gochar_factors(pi_transits, 11)
+    assert any("Peak" in f for f in pi_flags)
+
+    # Zero artificial hash jitter: identical sky produces identical scores regardless of date arg
+    sc_a = horoscope_service._compute_scores(pi_transits, "daily", 11, date(2026, 12, 30))
+    sc_b = horoscope_service._compute_scores(pi_transits, "daily", 11, date(2027, 5, 1))
+    assert sc_a == sc_b

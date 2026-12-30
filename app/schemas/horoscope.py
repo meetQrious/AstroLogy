@@ -40,6 +40,8 @@ class HoroscopePrediction(BaseModel):
     lucky: LuckyDetails
     remedy: str
     tip_of_period: str
+    special_flags: List[str] = Field(default_factory=list)
+    basis_notes: List[str] = Field(default_factory=list)
     generated_by: Literal["gemini", "builtin"]
     fallback_reason: Optional[str] = None
 

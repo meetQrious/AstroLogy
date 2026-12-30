@@ -379,6 +379,23 @@ export function HoroscopePage({ user, onLogout }: HoroscopePageProps) {
                     <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] text-muted-foreground">
                       {pred.generated_by === "gemini" ? "Gemini AI" : "Built-in Engine"}
                     </span>
+                    {pred.special_flags?.map((flag) => {
+                      const isCaution =
+                        /chandrashtama|sade sati|dhaiya|ashtama/i.test(flag);
+                      return (
+                        <span
+                          key={flag}
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                            isCaution
+                              ? "border-amber-600/35 bg-amber-50 text-amber-800"
+                              : "border-emerald-600/30 bg-emerald-50 text-emerald-800",
+                          )}
+                        >
+                          {flag}
+                        </span>
+                      );
+                    })}
                   </div>
                   <h2 className="font-display text-3xl font-semibold text-gold sm:text-4xl">
                     {pred.headline}
@@ -496,21 +513,33 @@ export function HoroscopePage({ user, onLogout }: HoroscopePageProps) {
                 />
               </button>
               {showTransits && (
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border/60 pt-3 sm:grid-cols-3 md:grid-cols-5">
-                  {detail.transits.map((t) => (
-                    <div
-                      key={t.planet}
-                      className="rounded-xl border border-border bg-muted/45 px-3 py-2 text-xs"
-                    >
-                      <span className="font-medium text-foreground">
-                        {t.planet}
-                        {t.retrograde ? " (R)" : ""}
-                      </span>
-                      <span className="block text-muted-foreground">
-                        House {t.house_from_sign} · {t.sign_name.split(" ")[0]}
-                      </span>
-                    </div>
-                  ))}
+                <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+                  {pred.basis_notes && pred.basis_notes.length > 0 && (
+                    <ul className="space-y-1 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs leading-relaxed text-foreground">
+                      {pred.basis_notes.map((note) => (
+                        <li key={note} className="flex gap-2">
+                          <span className="text-primary">•</span>
+                          <span>{note}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                    {detail.transits.map((t) => (
+                      <div
+                        key={t.planet}
+                        className="rounded-xl border border-border bg-muted/45 px-3 py-2 text-xs"
+                      >
+                        <span className="font-medium text-foreground">
+                          {t.planet}
+                          {t.retrograde ? " (R)" : ""}
+                        </span>
+                        <span className="block text-muted-foreground">
+                          House {t.house_from_sign} · {t.sign_name.split(" ")[0]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

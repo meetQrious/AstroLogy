@@ -12,7 +12,7 @@ import {
   updateBirthProfile,
 } from "../api/client";
 import { approxLagnaSignFromProfile, signByIndex } from "../lib/astro";
-import { cn } from "../lib/utils";
+import { cn, formatDateDMY } from "../lib/utils";
 import type { BirthProfile, PlaceCandidate, UserProfile } from "../types";
 import { AppHeader } from "./astro/AppHeader";
 import { KundliGenerating, OrbitSpinner } from "./astro/CosmicLoader";
@@ -270,7 +270,7 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
                       <div className="mt-2 space-y-1 text-sm text-muted-foreground">
                         <p className="flex items-center gap-2">
                           <CalendarDays className="size-4 shrink-0 text-primary/70" />
-                          {p.birth_date} · {p.birth_time.slice(0, 5)}
+                          {formatDateDMY(p.birth_date)} · {p.birth_time.slice(0, 5)}
                         </p>
                         <p className="flex items-center gap-2">
                           <MapPin className="size-4 shrink-0 text-primary/70" />
