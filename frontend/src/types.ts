@@ -532,3 +532,189 @@ export interface AuspiciousDatesResponse {
   dates: AuspiciousDateItem[];
   cached: boolean;
 }
+
+// ── Astro Tools (Sade Sati & Transits, Dosha & Yoga, Numerology) ────────────
+
+export type SaturnPhaseKind = "rising" | "peak" | "setting" | "dhaiya_4" | "dhaiya_8";
+export type SaturnPhaseStatus = "past" | "active" | "upcoming";
+
+export interface SaturnPhaseItem {
+  kind: SaturnPhaseKind;
+  label: string;
+  saturn_sign: string;
+  house_from_moon: number;
+  start_date: string;
+  end_date: string;
+  duration_months: number;
+  status: SaturnPhaseStatus;
+  guidance: string;
+}
+
+export interface SadeSatiCycle {
+  cycle_number: number;
+  start_date: string;
+  end_date: string;
+  status: SaturnPhaseStatus;
+  phases: SaturnPhaseItem[];
+}
+
+export interface PersonalTransitItem {
+  planet: string;
+  current_sign: string;
+  house_from_lagna: number;
+  house_from_moon: number;
+  retrograde: boolean;
+  dignity?: string | null;
+  mood: "supportive" | "neutral" | "caution";
+  note: string;
+}
+
+export interface SadeSatiReportResponse {
+  profile_id: string;
+  profile_name: string;
+  birth_date: string;
+  moon_rashi: string;
+  lagna_rashi: string;
+  ayanamsa: string;
+  as_of_date: string;
+  cached: boolean;
+  current_status: "none" | "sade_sati" | "dhaiya";
+  current_label: string;
+  current_summary: string;
+  current_phase?: SaturnPhaseItem | null;
+  saturn_current_sign: string;
+  saturn_retrograde: boolean;
+  jupiter_current_sign: string;
+  double_transit_houses_from_lagna: number[];
+  cycles: SadeSatiCycle[];
+  dhaiya_periods: SaturnPhaseItem[];
+  personal_transits: PersonalTransitItem[];
+}
+
+export interface DoshaItem {
+  key: string;
+  name: string;
+  present: boolean;
+  cancelled: boolean;
+  severity: "none" | "low" | "moderate" | "high";
+  subtype?: string | null;
+  houses_involved: number[];
+  planets_involved: string[];
+  meaning: string;
+  cancellation_reason?: string | null;
+  remedies: string[];
+}
+
+export interface YogaItem {
+  key: string;
+  name: string;
+  category: "wealth" | "career" | "wisdom" | "power" | "resilience";
+  strength: "strong" | "moderate";
+  houses_involved: number[];
+  planets_involved: string[];
+  meaning: string;
+}
+
+export interface DoshaYogaScanResponse {
+  profile_id: string;
+  profile_name: string;
+  lagna_rashi: string;
+  moon_rashi: string;
+  ayanamsa: string;
+  active_yogas_count: number;
+  active_doshas_count: number;
+  cancelled_doshas_count: number;
+  highlights: string[];
+  doshas: DoshaItem[];
+  yogas: YogaItem[];
+}
+
+export type NumerologyGender = "male" | "female";
+
+export interface NumerologyRequest {
+  profile_id?: string | null;
+  birth_date?: string | null;
+  full_name?: string | null;
+  gender?: NumerologyGender | null;
+  include_kua?: boolean;
+  check_names?: string[];
+}
+
+export interface CoreNumberDetail {
+  number: number;
+  compound?: number | null;
+  planet: string;
+  title: string;
+  element: string;
+  summary: string;
+  strengths: string[];
+  lucky_colors: string[];
+  lucky_days: string[];
+  friendly_numbers: number[];
+  avoid_numbers: number[];
+}
+
+export interface LoShuCell {
+  number: number;
+  row: number;
+  col: number;
+  count: number;
+  display: string;
+  status: "missing" | "single" | "repeated";
+  planet: string;
+  element: string;
+}
+
+export interface LoShuPlane {
+  key: string;
+  name: string;
+  kind: "horizontal" | "vertical" | "diagonal";
+  numbers: number[];
+  present_numbers: number[];
+  status: "complete" | "partial" | "empty";
+  percentage: number;
+  meaning: string;
+}
+
+export interface NumberInsight {
+  number: number;
+  count: number;
+  planet: string;
+  meaning: string;
+  remedy?: string | null;
+}
+
+export interface NameNumerologyResult {
+  name: string;
+  rank: number;
+  chaldean_compound: number;
+  chaldean_single: number;
+  chaldean_planet: string;
+  pythagorean_compound: number;
+  pythagorean_single: number;
+  harmony_score: number;
+  compatibility_label: "Excellent" | "Good" | "Balanced" | "Needs Care";
+  summary: string;
+  is_best_pick: boolean;
+}
+
+export interface NumerologyResponse {
+  subject_name: string;
+  birth_date: string;
+  gender?: NumerologyGender | null;
+  personal_year_for: number;
+  moolank: CoreNumberDetail;
+  bhagyank: CoreNumberDetail;
+  personal_year: CoreNumberDetail;
+  kua_number?: number | null;
+  kua_planet?: string | null;
+  driver_conductor_relation: "Friendly" | "Balanced" | "Challenging";
+  driver_conductor_score: number;
+  driver_conductor_summary: string;
+  lo_shu_cells: LoShuCell[];
+  lo_shu_planes: LoShuPlane[];
+  missing_numbers: NumberInsight[];
+  repeated_numbers: NumberInsight[];
+  primary_name_result?: NameNumerologyResult | null;
+  name_checks: NameNumerologyResult[];
+}

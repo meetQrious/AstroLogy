@@ -16,6 +16,7 @@ from app.api.routes import (
     matches,
     panchang,
     places,
+    tools,
 )
 from app.core.config import get_settings
 from app.db.base import Base
@@ -70,6 +71,7 @@ def create_app(public_dir: Optional[Path] = None) -> FastAPI:
     application.include_router(matches.router)
     application.include_router(horoscope.router)
     application.include_router(panchang.router)
+    application.include_router(tools.router)
 
     @application.get("/{full_path:path}", include_in_schema=False)
     async def serve_frontend(full_path: str) -> FileResponse:

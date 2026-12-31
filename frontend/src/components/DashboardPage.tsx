@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, ChevronDown, MapPin, Pencil, Search, Sparkles, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronDown, MapPin, Pencil, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -33,6 +33,8 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [generatingName, setGeneratingName] = useState<string | null>(null);
   const [editingProfile, setEditingProfile] = useState<BirthProfile | null>(null);
+  const [profileToDelete, setProfileToDelete] = useState<BirthProfile | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
 
   // Minimum required Kundali inputs
@@ -68,6 +70,17 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
   useEffect(() => {
     void loadProfiles();
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (!profileToDelete || deleting) return;
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setProfileToDelete(null);
+      }
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [profileToDelete, deleting]);
 
   function applyPlaceCandidate(candidate: PlaceCandidate) {
     setSelectedPlace(candidate);
@@ -190,16 +203,24 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
     }
   }
 
-  async function handleDelete(profile: BirthProfile) {
+  async function confirmDelete() {
+    if (!profileToDelete) return;
+    setDeleting(true);
     try {
       setError(null);
-      await deleteBirthProfile(profile.id);
-      setProfiles((prev) => prev.filter((item) => item.id !== profile.id));
-      toast.success(`Deleted ${profile.name}`);
+      await deleteBirthProfile(profileToDelete.id);
+      setProfiles((prev) => prev.filter((item) => item.id !== profileToDelete.id));
+      if (editingProfile?.id === profileToDelete.id) {
+        cancelEditing();
+      }
+      toast.success(`Deleted ${profileToDelete.name}`);
+      setProfileToDelete(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to delete birth profile.";
       setError(msg);
       toast.error(msg);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -302,7 +323,7 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
                         <button
                           type="button"
                           aria-label={`Delete ${p.name}`}
-                          onClick={() => void handleDelete(p)}
+                          onClick={() => setProfileToDelete(p)}
                           className="cursor-pointer rounded-full border border-border p-2 text-muted-foreground transition-colors hover:border-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="size-4" />
@@ -593,6 +614,78 @@ export function DashboardPage({ user, onLogout }: DashboardPageProps) {
         </GlowCard>
         </div>
       </main>
+
+      {profileToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-profile-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!deleting) setProfileToDelete(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-700">
+                  <Trash2 className="size-5" />
+                </span>
+                <div>
+                  <h3 id="delete-profile-title" className="font-display text-2xl font-semibold text-foreground">
+                    Delete profile?
+                  </h3>
+                  <p className="text-xs text-muted-foreground">This action cannot be undone.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                disabled={deleting}
+                onClick={() => setProfileToDelete(null)}
+                className="cursor-pointer rounded-full p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm">
+              <p className="font-medium text-foreground">{profileToDelete.name}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {formatDateDMY(profileToDelete.birth_date)} · {profileToDelete.birth_time.slice(0, 5)} ·{" "}
+                {profileToDelete.place_name}
+              </p>
+            </div>
+
+            <p className="mt-3 text-sm text-muted-foreground">
+              All saved Kundali sessions and notes linked to this profile will also be permanently removed.
+            </p>
+
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setProfileToDelete(null)}
+                className="btn-ghost px-4 py-2 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-rose-600 px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting ? <OrbitSpinner className="size-4" /> : <Trash2 className="size-4" />}
+                {deleting ? "Deleting…" : "Delete Profile"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

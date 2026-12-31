@@ -770,6 +770,28 @@ export function KundaliWorkspace({
               ))}
             </dl>
 
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="eyebrow mr-1">Deep Tools:</span>
+              <Link
+                to={`/tools/sade-sati?profile=${session.profile_id}`}
+                className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/5"
+              >
+                Sade Sati & Transits
+              </Link>
+              <Link
+                to={`/tools/dosha-yoga?profile=${session.profile_id}`}
+                className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/5"
+              >
+                Doshas & Yogas
+              </Link>
+              <Link
+                to={`/tools/numerology?profile=${session.profile_id}`}
+                className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/5"
+              >
+                Numerology & Lo Shu
+              </Link>
+            </div>
+
             <div className="mt-auto flex flex-wrap items-center gap-2 pt-7">
               <button
                 type="button"

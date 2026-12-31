@@ -4,6 +4,7 @@ import type {
   BirthProfileInput,
   CalendarSystem,
   DailyPanchangResponse,
+  DoshaYogaScanResponse,
   FestivalCategory,
   FestivalsListResponse,
   HinduCalendarResponse,
@@ -15,9 +16,12 @@ import type {
   KundaliMatchResponse,
   KundaliSession,
   MatchPersonInput,
+  NumerologyRequest,
+  NumerologyResponse,
   PastEventFeedbackItem,
   PlaceCandidate,
   RealMilestoneItem,
+  SadeSatiReportResponse,
   UserProfile,
 } from "../types";
 
@@ -310,4 +314,19 @@ export function getAuspiciousDates(
   });
   appendLocationParams(params, loc);
   return apiFetch<AuspiciousDatesResponse>(`/api/panchang/auspicious?${params.toString()}`);
+}
+
+export function getSadeSatiReport(profileId: string): Promise<SadeSatiReportResponse> {
+  return apiFetch<SadeSatiReportResponse>(`/api/tools/sade-sati/${profileId}`);
+}
+
+export function getDoshaYogaScan(profileId: string): Promise<DoshaYogaScanResponse> {
+  return apiFetch<DoshaYogaScanResponse>(`/api/tools/dosha-yoga/${profileId}`);
+}
+
+export function calculateNumerology(payload: NumerologyRequest): Promise<NumerologyResponse> {
+  return apiFetch<NumerologyResponse>("/api/tools/numerology", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
