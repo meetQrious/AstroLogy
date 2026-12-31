@@ -194,8 +194,8 @@ def _build_builtin_summary(
 
 
 _FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
 )
 
 
@@ -262,14 +262,21 @@ def _call_gemini_json(prompt: str, schema_model: type[BaseModel]) -> Optional[st
                         model_name,
                         err_name,
                     )
-                    time.sleep(0.8)
+                    time.sleep(1.0)
                     continue
-                logger.warning(
-                    "Gemini %s failed (%s: %s); trying next fallback if available.",
-                    model_name,
-                    err_name,
-                    err_text[:160],
-                )
+                if idx < len(models_to_try) - 1:
+                    logger.warning(
+                        "Gemini %s failed (%s); switching to fallback %s.",
+                        model_name,
+                        err_name,
+                        models_to_try[idx + 1],
+                    )
+                else:
+                    logger.warning(
+                        "Gemini %s failed (%s); all configured models exhausted.",
+                        model_name,
+                        err_name,
+                    )
                 break
 
     if last_exc is not None:

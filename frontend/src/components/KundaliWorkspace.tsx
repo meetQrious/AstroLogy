@@ -17,7 +17,7 @@ import {
   verifyKundaliEvents,
 } from "../api/client";
 import { parsePastEventItem, planetAbbr, planetGlyph } from "../lib/astro";
-import { cn } from "../lib/utils";
+import { cn, formatDateDMY } from "../lib/utils";
 import type {
   BirthProfile,
   KundaliSession,
@@ -607,7 +607,7 @@ export function KundaliWorkspace({
               {session.profile_name}
             </h1>
             <p className="text-sm text-muted-foreground">
-              {session.current_birth_date} · {session.current_birth_time.slice(0, 5)} ·{" "}
+              {formatDateDMY(session.current_birth_date)} · {session.current_birth_time.slice(0, 5)} ·{" "}
               {chart.place_name} · Iteration #{session.iteration}
             </p>
 
@@ -1191,7 +1191,7 @@ export function KundaliWorkspace({
                           {d.lord} Mahadasha {current && <span className="eyebrow ml-2">Now</span>}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {d.start_date.slice(0, 7)} – {d.end_date.slice(0, 7)}
+                          {formatDateDMY(d.start_date)} – {formatDateDMY(d.end_date)}
                         </span>
                       </div>
                       {current && (
@@ -1204,8 +1204,8 @@ export function KundaliWorkspace({
                           </div>
                           {sub && (
                             <p className="mt-1.5 text-xs text-muted-foreground">
-                              Active Antardasha: {sub.lord} ({sub.start_date.slice(0, 7)} →{" "}
-                              {sub.end_date.slice(0, 7)})
+                              Active Antardasha: {sub.lord} ({formatDateDMY(sub.start_date)} →{" "}
+                              {formatDateDMY(sub.end_date)})
                             </p>
                           )}
                           {d.antardashas.length > 0 && (
@@ -1220,7 +1220,7 @@ export function KundaliWorkspace({
                                       : "border-border bg-card/70 text-muted-foreground",
                                   )}
                                 >
-                                  {a.lord} ({a.start_date.slice(0, 7)})
+                                  {a.lord} ({formatDateDMY(a.start_date)})
                                 </span>
                               ))}
                             </div>

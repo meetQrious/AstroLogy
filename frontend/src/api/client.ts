@@ -1,7 +1,17 @@
 import type {
+  AuspiciousDatesResponse,
   BirthProfile,
   BirthProfileInput,
+  CalendarSystem,
+  DailyPanchangResponse,
+  FestivalCategory,
+  FestivalsListResponse,
+  HinduCalendarResponse,
+  HoroscopeOverviewResponse,
+  HoroscopePeriod,
+  HoroscopeResponse,
   KundaliMatchListItem,
+  MuhuratCategory,
   KundaliMatchResponse,
   KundaliSession,
   MatchPersonInput,
@@ -211,4 +221,93 @@ export function deleteKundaliMatch(matchId: string): Promise<void> {
   return apiFetch<void>(`/api/matches/${matchId}`, {
     method: "DELETE",
   });
+}
+
+export function getHoroscopeOverview(
+  period: HoroscopePeriod,
+  dateOffset = 0,
+): Promise<HoroscopeOverviewResponse> {
+  const params = new URLSearchParams({
+    period,
+    date_offset: String(dateOffset),
+  });
+  return apiFetch<HoroscopeOverviewResponse>(`/api/horoscope/overview?${params.toString()}`);
+}
+
+export function getHoroscope(
+  period: HoroscopePeriod,
+  options: { sign?: number; profileId?: string; dateOffset?: number },
+): Promise<HoroscopeResponse> {
+  const params = new URLSearchParams();
+  if (options.profileId) {
+    params.set("profile_id", options.profileId);
+  } else if (options.sign !== undefined) {
+    params.set("sign", String(options.sign));
+  }
+  if (options.dateOffset) {
+    params.set("date_offset", String(options.dateOffset));
+  }
+  return apiFetch<HoroscopeResponse>(`/api/horoscope/${period}?${params.toString()}`);
+}
+
+export interface PanchangLocationParams {
+  place_name?: string;
+  lat?: number;
+  lon?: number;
+  tz?: number;
+  system?: CalendarSystem;
+}
+
+function appendLocationParams(params: URLSearchParams, loc: PanchangLocationParams) {
+  if (loc.place_name) params.set("place_name", loc.place_name);
+  if (loc.lat !== undefined) params.set("lat", String(loc.lat));
+  if (loc.lon !== undefined) params.set("lon", String(loc.lon));
+  if (loc.tz !== undefined) params.set("tz", String(loc.tz));
+  if (loc.system) params.set("system", loc.system);
+}
+
+export function getDailyPanchang(
+  dateStr: string,
+  loc: PanchangLocationParams,
+): Promise<DailyPanchangResponse> {
+  const params = new URLSearchParams({ date: dateStr });
+  appendLocationParams(params, loc);
+  return apiFetch<DailyPanchangResponse>(`/api/panchang/daily?${params.toString()}`);
+}
+
+export function getHinduCalendar(
+  year: number,
+  month: number,
+  loc: PanchangLocationParams,
+): Promise<HinduCalendarResponse> {
+  const params = new URLSearchParams({ year: String(year), month: String(month) });
+  appendLocationParams(params, loc);
+  return apiFetch<HinduCalendarResponse>(`/api/panchang/calendar?${params.toString()}`);
+}
+
+export function getPanchangFestivals(
+  year: number,
+  loc: PanchangLocationParams,
+  options: { month?: number; category?: FestivalCategory } = {},
+): Promise<FestivalsListResponse> {
+  const params = new URLSearchParams({ year: String(year) });
+  appendLocationParams(params, loc);
+  if (options.month !== undefined) params.set("month", String(options.month));
+  if (options.category) params.set("category", options.category);
+  return apiFetch<FestivalsListResponse>(`/api/panchang/festivals?${params.toString()}`);
+}
+
+export function getAuspiciousDates(
+  category: MuhuratCategory,
+  year: number,
+  month: number,
+  loc: PanchangLocationParams,
+): Promise<AuspiciousDatesResponse> {
+  const params = new URLSearchParams({
+    category,
+    year: String(year),
+    month: String(month),
+  });
+  appendLocationParams(params, loc);
+  return apiFetch<AuspiciousDatesResponse>(`/api/panchang/auspicious?${params.toString()}`);
 }

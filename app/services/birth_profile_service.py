@@ -148,7 +148,8 @@ async def _sync_profile_sessions(db: AsyncSession, profile: BirthProfile) -> Non
                 session_id=sess.id,
                 role="assistant",
                 content=(
-                    f"Updated birth details for {profile.name} to {profile.birth_date} "
+                    f"Updated birth details for {profile.name} to "
+                    f"{profile.birth_date.strftime('%d-%m-%Y')} "
                     f"{profile.birth_time.strftime('%H:%M')} in {profile.place_name} "
                     f"and recalculated your Kundali ({chart.lagna.rashi_name} Lagna, "
                     f"D9 {chart.lagna.navamsa_rashi_name})."

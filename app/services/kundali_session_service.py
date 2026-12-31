@@ -328,7 +328,8 @@ async def confirm_session(
         role="assistant",
         content=(
             f"Confirmed! Saved {profile.name}'s Kundali at "
-            f"{session.current_birth_date} {session.current_birth_time.strftime('%H:%M')} "
+            f"{session.current_birth_date.strftime('%d-%m-%Y')} "
+            f"{session.current_birth_time.strftime('%H:%M')} "
             f"(total shift {session.total_shift_minutes:+d} min)."
         ),
         chart_iteration=session.iteration,

@@ -29,7 +29,14 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 1440
 
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+
+    horoscope_prewarm_enabled: bool = True
+    horoscope_prewarm_hour_utc: int = 0
+    horoscope_prewarm_include_tomorrow: bool = False
+    horoscope_rate_limit_per_minute: int = 60
+
+    redis_url: Optional[str] = None
 
 
 @lru_cache

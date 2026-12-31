@@ -33,6 +33,7 @@ from app.services import (
     rectification_service,
     vedic_analysis,
 )
+from app.services.horoscope_service import _SWE_LOCK
 
 logger = logging.getLogger(__name__)
 
@@ -915,25 +916,35 @@ async def _generate_match_analysis(
             "Kundali Milan (marriage compatibility) report in clear everyday English.\n"
             f"Pre-computed Ashtakoota, Manglik, Dosha, D9 & Dasha JSON:\n"
             f"{json.dumps(payload_ctx, indent=2)}\n\n"
-            "Instructions:\n"
-            "- DO NOT change or contradict the calculated Guna scores, Doshas, or Manglik status.\n"
+            "STRICT ACCURACY RULES:\n"
+            "- DO NOT change, round differently, invent, or contradict ANY Guna score, "
+            "total_score, Dosha status, cancellation, or Manglik result in the JSON above.\n"
+            "- Every claim must trace directly to the exact values in the JSON (never invent "
+            "extra Doshas like Kaal Sarp or Pitra Dosha that are not in the data).\n"
             "- Write clearly with zero '**' or '#' markdown syntax.\n"
             "- Be honest, nuanced, and constructive—mention real strengths AND realistic friction "
             "points (especially any uncancelled Nadi/Bhakoot/Gana Dosha or Manglik mismatch).\n"
             "- Note classical cancellations clearly whenever dosha_cancelled is true.\n"
             "- Give practical, grounded remedies and relationship guidance."
         )
+        pct = round((total_score / 36.0) * 100, 1)
+        locked_headline = (
+            f"{boy_name} & {girl_name} — {total_score:g}/36 Gunas ({pct}%) · {verdict}"
+        )
         fallback_reason: Optional[str] = None
         try:
-            raw = await asyncio.to_thread(
-                rectification_service._call_gemini_json,
-                prompt,
-                _GeminiMatchAnalysisPayload,
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(
+                    rectification_service._call_gemini_json,
+                    prompt,
+                    _GeminiMatchAnalysisPayload,
+                ),
+                timeout=18.0,
             )
             if raw:
                 parsed = _GeminiMatchAnalysisPayload.model_validate_json(raw)
                 return MatchAnalysis(
-                    headline=parsed.headline,
+                    headline=locked_headline,
                     verdict=verdict,
                     verdict_summary=parsed.verdict_summary,
                     relationship_strengths=parsed.relationship_strengths,
@@ -946,6 +957,11 @@ async def _generate_match_analysis(
                     generated_by="gemini",
                 )
             fallback_reason = "Gemini returned an empty response; showing Built-in Engine analysis."
+        except asyncio.TimeoutError:
+            logger.warning("Gemini match analysis timed out for %s & %s", boy_name, girl_name)
+            fallback_reason = (
+                "Gemini took too long to respond; showing Built-in Engine analysis."
+            )
         except Exception as exc:
             logger.warning("Gemini match analysis failed (%s): %s", type(exc).__name__, exc)
             fallback_reason = rectification_service._format_gemini_fallback_reason(exc)
@@ -1186,6 +1202,19 @@ async def _get_owned_match(
     return row
 
 
+def _calc_chart_threadsafe(snap: MatchPersonSnapshot) -> KundaliChartData:
+    with _SWE_LOCK:
+        return kundali_service.calculate_kundali(
+            birth_date=snap.birth_date,
+            birth_time=snap.birth_time,
+            place_name=snap.place_name,
+            latitude=snap.latitude,
+            longitude=snap.longitude,
+            timezone_offset=snap.timezone_offset,
+            ayanamsa=snap.ayanamsa,
+        )
+
+
 async def create_match(
     db: AsyncSession,
     user_id: UUID,
@@ -1199,24 +1228,8 @@ async def create_match(
         db, user_id, payload.girl, payload.save_profiles, "girl"
     )
 
-    boy_chart = kundali_service.calculate_kundali(
-        birth_date=boy_snap.birth_date,
-        birth_time=boy_snap.birth_time,
-        place_name=boy_snap.place_name,
-        latitude=boy_snap.latitude,
-        longitude=boy_snap.longitude,
-        timezone_offset=boy_snap.timezone_offset,
-        ayanamsa=boy_snap.ayanamsa,
-    )
-    girl_chart = kundali_service.calculate_kundali(
-        birth_date=girl_snap.birth_date,
-        birth_time=girl_snap.birth_time,
-        place_name=girl_snap.place_name,
-        latitude=girl_snap.latitude,
-        longitude=girl_snap.longitude,
-        timezone_offset=girl_snap.timezone_offset,
-        ayanamsa=girl_snap.ayanamsa,
-    )
+    boy_chart = await asyncio.to_thread(_calc_chart_threadsafe, boy_snap)
+    girl_chart = await asyncio.to_thread(_calc_chart_threadsafe, girl_snap)
 
     report = await build_match_report(
         boy_name=boy_snap.name,
