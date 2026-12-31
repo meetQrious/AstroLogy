@@ -26,6 +26,19 @@ import type {
 } from "../types";
 
 const TOKEN_KEY = "astrology_access_token";
+const NO_REFRESH_PATHS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/refresh",
+  "/api/auth/logout",
+]);
+
+let refreshInFlight: Promise<string | null> | null = null;
+let sessionExpiredHandler: (() => void) | null = null;
+
+export function setOnSessionExpired(handler: (() => void) | null): void {
+  sessionExpiredHandler = handler;
+}
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -39,7 +52,45 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/**
+ * Exchange the HttpOnly refresh cookie for a fresh access token.
+ * Concurrent 401 callers share a single in-flight refresh request.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch("/api/auth/refresh", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const data = (await response.json()) as { access_token?: string };
+      if (!data?.access_token) {
+        return null;
+      }
+      setStoredToken(data.access_token);
+      return data.access_token;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRetry = true,
+): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
   if (token) {
@@ -49,7 +100,22 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  if (response.status === 401 && allowRetry && !NO_REFRESH_PATHS.has(path)) {
+    const newToken = await refreshAccessToken();
+    if (newToken) {
+      return apiFetch<T>(path, init, false);
+    }
+    setStoredToken(null);
+    sessionExpiredHandler?.();
+    throw new Error("Session expired. Please sign in again.");
+  }
+
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
     try {
@@ -85,6 +151,19 @@ export async function loginUser(email: string, password: string): Promise<string
   });
   setStoredToken(data.access_token);
   return data.access_token;
+}
+
+export async function logoutUser(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+  } catch {
+    // Always clear client state even if network fails
+  } finally {
+    setStoredToken(null);
+  }
 }
 
 export function fetchCurrentUser(): Promise<UserProfile> {

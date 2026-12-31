@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
-import { fetchCurrentUser, getStoredToken, setStoredToken } from "./api/client";
+import {
+  fetchCurrentUser,
+  getStoredToken,
+  logoutUser,
+  setOnSessionExpired,
+  setStoredToken,
+} from "./api/client";
 import { AuthPage } from "./components/AuthPage";
 import { CosmicLoader } from "./components/astro/CosmicLoader";
 import { Starfield } from "./components/astro/Starfield";
@@ -41,8 +47,15 @@ export function App() {
     void loadUser();
   }, [loadUser]);
 
+  useEffect(() => {
+    setOnSessionExpired(() => {
+      setUser(null);
+    });
+    return () => setOnSessionExpired(null);
+  }, []);
+
   function handleLogout() {
-    setStoredToken(null);
+    void logoutUser();
     setUser(null);
   }
 

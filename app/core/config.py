@@ -26,7 +26,11 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = "dev-insecure-secret-change-me-in-production"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 1440
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 30
+    refresh_cookie_name: str = "astrology_refresh_token"
+    refresh_cookie_secure: Optional[bool] = None
+    refresh_cookie_samesite: str = "lax"
 
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-3.5-flash-lite"
