@@ -110,3 +110,97 @@ def test_auspicious_dates_excludes_kharmas_for_marriage():
     for item in res.dates:
         assert 60 <= item.quality_score <= 100
         assert item.window_start and item.window_end
+
+
+def test_real_drik_panchang_2027_regressions():
+    # 1. Samvat, Moonrise-from-sunrise, and Karana spelling on 2027-01-01 (Ahmedabad)
+    jan1 = panchang_service._compute_daily_sync(
+        date(2027, 1, 1), "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert jan1.hindu_date.vikram_samvat == 2083
+    assert jan1.hindu_date.shaka_samvat == 1948
+    assert jan1.hindu_date.lunar_month == "Margashirsha"
+    assert jan1.moonrise == "Next day, 2:33 AM"
+    assert jan1.moonset == "1:08 PM"
+    assert jan1.karana.name == "Garaja"
+
+    # Samvat advances strictly on Chaitra Shukla Pratipada (2027-04-07)
+    apr6 = panchang_service._compute_daily_sync(
+        date(2027, 4, 6), "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    apr7 = panchang_service._compute_daily_sync(
+        date(2027, 4, 7), "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert (apr6.hindu_date.vikram_samvat, apr6.hindu_date.shaka_samvat) == (2083, 1948)
+    assert (apr7.hindu_date.vikram_samvat, apr7.hindu_date.shaka_samvat) == (2084, 1949)
+
+    # 2. Fixed 2027 festival dates verified against Drik Panchang (Ahmedabad)
+    expected_2027 = {
+        date(2027, 1, 15): "Makar Sankranti",
+        date(2027, 3, 6): "Maha Shivaratri",
+        date(2027, 3, 21): "Holika Dahan",
+        date(2027, 3, 22): "Holi (Dhulandi)",
+        date(2027, 4, 7): "Gudi Padwa",
+        date(2027, 4, 15): "Ram Navami",
+        date(2027, 8, 17): "Raksha Bandhan",
+        date(2027, 8, 25): "Krishna Janmashtami",
+        date(2027, 9, 4): "Ganesh Chaturthi",
+        date(2027, 9, 30): "Sharad Navratri Begins",
+        date(2027, 10, 9): "Dussehra",
+        date(2027, 10, 29): "Diwali",
+    }
+    for dt, substr in expected_2027.items():
+        r = panchang_service._compute_daily_sync(
+            dt, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "purnimanta"
+        )
+        assert any(
+            substr in f.name for f in r.festivals
+        ), f"Missing {substr} on {dt}: {r.festivals}"
+
+    # 3. Festival tithi_label reflects Purnimanta month naming
+    diwali_purn = panchang_service._compute_daily_sync(
+        date(2027, 10, 29), "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "purnimanta"
+    )
+    diwali_item = next(f for f in diwali_purn.festivals if "Diwali" in f.name)
+    assert diwali_item.tithi_label == "Kartika Krishna Amavasya"
+
+
+def test_muhurat_chintamani_blackouts_and_windows_2027():
+    # Marriage skips Kharmas (Jan 1-14) and returns valid Jan 2027 Vivah dates
+    jan_mar = panchang_service._compute_auspicious_sync(
+        "marriage", 2027, 1, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert all(item.date.day >= 15 for item in jan_mar.dates)
+    assert date(2027, 1, 15) in [item.date for item in jan_mar.dates]
+
+    # Chaturmas (Aug, Sep, Oct 2027) produces zero Marriage or Griha Pravesh dates
+    for blk_month in (8, 9, 10):
+        for cat in ("marriage", "griha_pravesh"):
+            res = panchang_service._compute_auspicious_sync(
+                cat, 2027, blk_month, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+            )
+            assert res.dates == [], f"Unexpected {cat} dates during Chaturmas month {blk_month}"
+
+    # Griha Pravesh skips Kharmas in Jan 2027 & uses Sthira Lagna windows in Feb/Mar 2027
+    jan_gp = panchang_service._compute_auspicious_sync(
+        "griha_pravesh", 2027, 1, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert jan_gp.dates == []
+
+    feb_gp = panchang_service._compute_auspicious_sync(
+        "griha_pravesh", 2027, 2, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert len(feb_gp.dates) >= 2
+    assert all("Sthira Lagna" in item.reason for item in feb_gp.dates)
+    assert {date(2027, 2, 11), date(2027, 2, 25)}.issubset({item.date for item in feb_gp.dates})
+
+    # December 2027 Marriage stops before Dhanu Kharmas (Dec 16+)
+    dec_mar = panchang_service._compute_auspicious_sync(
+        "marriage", 2027, 12, "Ahmedabad", 23.0225, 72.5714, 5.5, "LAHIRI", "amanta"
+    )
+    assert len(dec_mar.dates) >= 1
+    assert all(item.date.day <= 15 for item in dec_mar.dates)
+
+    # Interval subtraction helper sanity check
+    segs = panchang_service._subtract_intervals((0.0, 10.0), [(2.0, 4.0), (7.0, 12.0)])
+    assert segs == [(0.0, 2.0), (4.0, 7.0)]

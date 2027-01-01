@@ -87,7 +87,7 @@ def get_metrics_snapshot() -> Dict[str, int | float]:
 
 
 def _redis_key(rashi_index: int, period_type: str, period_key: str, ayanamsa: str) -> str:
-    return f"horoscope:v2:{ayanamsa}:{period_type}:{period_key}:{rashi_index}"
+    return f"horoscope:v3:{ayanamsa}:{period_type}:{period_key}:{rashi_index}"
 
 
 def reset_metrics() -> None:
@@ -141,7 +141,21 @@ _BENEFIC_HOUSES: Dict[str, set[int]] = {
     "Ketu": {3, 6, 10, 11},
 }
 
-# Classical Parashari / Phaladeepika Vedha (obstruction) house mapping:
+_SKY_DETAILS_CACHE: "OrderedDict[Tuple[str, str], Dict[str, object]]" = OrderedDict()
+_PANCHANG_CTX_CACHE: "OrderedDict[Tuple[str, str], Dict[str, str]]" = OrderedDict()
+
+# Classical Surya Siddhanta / Muhurta Chintamani combustion (Asta) orbs in degrees:
+# planet -> (direct_orb, retrograde_orb)
+_COMBUSTION_ORBS: Dict[str, Tuple[float, float]] = {
+    "Moon": (12.0, 12.0),
+    "Mars": (17.0, 17.0),
+    "Mercury": (14.0, 12.0),
+    "Jupiter": (11.0, 11.0),
+    "Venus": (10.0, 8.0),
+    "Saturn": (15.0, 15.0),
+}
+
+# Classical Parashari / Brihat Samhita Vedha (obstruction) house mapping:
 # planet -> {benefic_house: obstructing_house}
 # Exemptions: Sun-Saturn and Moon-Mercury do NOT cause mutual Vedha.
 _VEDHA_TABLE: Dict[str, Dict[int, int]] = {
@@ -150,7 +164,7 @@ _VEDHA_TABLE: Dict[str, Dict[int, int]] = {
     "Mars": {3: 12, 6: 9, 11: 5},
     "Mercury": {2: 5, 4: 3, 6: 9, 8: 1, 10: 8, 11: 12},
     "Jupiter": {2: 12, 5: 4, 7: 3, 9: 10, 11: 8},
-    "Venus": {1: 8, 2: 7, 3: 1, 4: 10, 5: 9, 8: 5, 9: 11, 11: 6, 12: 3},
+    "Venus": {1: 8, 2: 7, 3: 1, 4: 10, 5: 9, 8: 5, 9: 11, 11: 3, 12: 6},
     "Saturn": {3: 12, 6: 9, 11: 5},
 }
 _VEDHA_EXEMPT_PAIRS = {frozenset({"Sun", "Saturn"}), frozenset({"Moon", "Mercury"})}
@@ -271,6 +285,136 @@ def _compute_sky_positions(
     return positions
 
 
+def _angular_sep(a: float, b: float) -> float:
+    diff = abs((a - b) % 360.0)
+    return min(diff, 360.0 - diff)
+
+
+def _compute_sky_details(
+    ref_date: date,
+    ayanamsa: str = "LAHIRI",
+) -> Dict[str, object]:
+    """Compute combust planets (Asta) and any mid-day Moon Rashi transition (IST day)."""
+    norm_aya = ayanamsa.strip().upper()
+    cache_key = (ref_date.isoformat(), norm_aya)
+    cached = _SKY_DETAILS_CACHE.get(cache_key)
+    if cached is not None:
+        _SKY_DETAILS_CACHE.move_to_end(cache_key)
+        return cached
+
+    combust: List[str] = []
+    moon_shift: Optional[Dict[str, str]] = None
+
+    with _SWE_LOCK:
+        sid_flag = kundali_service._configure_ayanamsa(norm_aya)
+        flags = sid_flag | swe.FLG_SPEED
+
+        # 1. Combustion check at noon UT
+        jd_noon = swe.julday(ref_date.year, ref_date.month, ref_date.day, 12.0)
+        sun_lon = swe.calc_ut(jd_noon, swe.SUN, flags)[0][0] % 360.0
+        for name, _sanskrit, body_id in kundali_service.PLANET_SPECS:
+            if name not in _COMBUSTION_ORBS:
+                continue
+            xx, _ = swe.calc_ut(jd_noon, body_id, flags)
+            lon = xx[0] % 360.0
+            is_retro = xx[3] < 0.0
+            direct_orb, retro_orb = _COMBUSTION_ORBS[name]
+            orb = retro_orb if is_retro else direct_orb
+            if _angular_sep(lon, sun_lon) <= orb:
+                combust.append(name)
+
+        # 2. Mid-day Moon Rashi ingress across the local IST day (00:00..23:59 IST)
+        jd_start = swe.julday(ref_date.year, ref_date.month, ref_date.day, 0.0) - (5.5 / 24.0)
+        jd_end = jd_start + 1.0
+        m_start = int((swe.calc_ut(jd_start, swe.MOON, flags)[0][0] % 360.0) // 30.0) % 12
+        m_end = int((swe.calc_ut(jd_end, swe.MOON, flags)[0][0] % 360.0) // 30.0) % 12
+        if m_start != m_end:
+            lo, hi = jd_start, jd_end
+            for _ in range(16):
+                mid = (lo + hi) * 0.5
+                m_mid = int((swe.calc_ut(mid, swe.MOON, flags)[0][0] % 360.0) // 30.0) % 12
+                if m_mid == m_start:
+                    lo = mid
+                else:
+                    hi = mid
+            y, m, d_i, h = swe.revjul(hi)
+            utc_dt = datetime(y, m, d_i, tzinfo=timezone.utc) + timedelta(hours=h)
+            ist_dt = utc_dt.astimezone(timezone(timedelta(hours=5.5)))
+            from_sa, from_en = kundali_service.RASHIS[m_start]
+            to_sa, to_en = kundali_service.RASHIS[m_end]
+            moon_shift = {
+                "from_rashi": f"{from_sa} ({from_en})",
+                "to_rashi": f"{to_sa} ({to_en})",
+                "time_ist": ist_dt.strftime("%I:%M %p").lstrip("0") + " IST",
+            }
+
+    details: Dict[str, object] = {"combust": combust, "moon_shift": moon_shift}
+    _SKY_DETAILS_CACHE[cache_key] = details
+    while len(_SKY_DETAILS_CACHE) > 64:
+        _SKY_DETAILS_CACHE.popitem(last=False)
+    return details
+
+
+def _get_daily_panchang_context(
+    ref_date: date,
+    ayanamsa: str = "LAHIRI",
+) -> Dict[str, str]:
+    """Fetch compact Panchang + Rahu-Kaal-safe auspicious window (lazy import avoids cycles)."""
+    norm_aya = ayanamsa.strip().upper()
+    cache_key = (ref_date.isoformat(), norm_aya)
+    cached = _PANCHANG_CTX_CACHE.get(cache_key)
+    if cached is not None:
+        _PANCHANG_CTX_CACHE.move_to_end(cache_key)
+        return cached
+
+    from app.services import panchang_service
+
+    p = panchang_service._compute_daily_sync(
+        target_date=ref_date,
+        place_name="Ahmedabad, Gujarat, India",
+        lat=23.0225,
+        lon=72.5714,
+        tz=5.5,
+        ayanamsa=norm_aya,
+        calendar_system="amanta",
+    )
+
+    # Prefer Abhijit Muhurat (avoided on Wednesdays classically); fallback to best good Choghadiya
+    # outside Rahu Kaal.
+    rahu_start = p.rahu_kaal.start_iso
+    rahu_end = p.rahu_kaal.end_iso
+    abh_overlaps_rahu = not (
+        p.abhijit_muhurat.end_iso <= rahu_start or p.abhijit_muhurat.start_iso >= rahu_end
+    )
+    if ref_date.weekday() != 2 and not abh_overlaps_rahu:
+        auspicious_window = f"{p.abhijit_muhurat.start} – {p.abhijit_muhurat.end}"
+    else:
+        chosen = None
+        for slot in p.day_choghadiya:
+            overlaps_rahu = not (slot.end_iso <= rahu_start or slot.start_iso >= rahu_end)
+            if slot.quality == "good" and not overlaps_rahu:
+                chosen = slot
+                break
+        if chosen is not None:
+            auspicious_window = f"{chosen.start} – {chosen.end}"
+        else:
+            auspicious_window = _AUSPICIOUS_WINDOW_BY_DAY[ref_date.weekday()]
+
+    ctx = {
+        "auspicious_window": auspicious_window,
+        "tithi": f"{p.tithi.paksha} {p.tithi.name} (until {p.tithi.ends_at})",
+        "nakshatra": f"{p.nakshatra.name} (until {p.nakshatra.ends_at})",
+        "yoga": f"{p.yoga.name} (until {p.yoga.ends_at})",
+        "karana": f"{p.karana.name} (until {p.karana.ends_at})",
+        "rahu_kaal": f"{p.rahu_kaal.start} – {p.rahu_kaal.end}",
+        "abhijit_muhurat": f"{p.abhijit_muhurat.start} – {p.abhijit_muhurat.end}",
+    }
+    _PANCHANG_CTX_CACHE[cache_key] = ctx
+    while len(_PANCHANG_CTX_CACHE) > 64:
+        _PANCHANG_CTX_CACHE.popitem(last=False)
+    return ctx
+
+
 def _build_transits_for_sign(
     sky: List[Tuple[str, int, bool]],
     rashi_index: int,
@@ -303,6 +447,8 @@ def _score_label(score: int) -> str:
 def _analyze_gochar_factors(
     transits: List[TransitSummary],
     rashi_index: int,
+    combust_planets: Optional[List[str]] = None,
+    moon_shift: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[str], List[str], Dict[str, str], Dict[str, Optional[str]]]:
     """Extract real classical Gochar flags, Vedha obstructions, dignity & basis notes."""
     by_planet = {t.planet: t for t in transits}
@@ -401,7 +547,25 @@ def _analyze_gochar_factors(
                 f"{vedha_status[planet]}."
             )
 
-    return flags, basis[:6], vedha_status, dignities
+    if combust_planets:
+        for cp in combust_planets:
+            if cp == "Moon":
+                flags.append("New Moon Proximity (Moon Asta)")
+            elif cp in ("Mercury", "Jupiter", "Venus", "Saturn", "Mars"):
+                flags.append(f"{cp} Combust (Asta)")
+        basis.append(
+            f"Combust (Asta) near Sun: {', '.join(combust_planets)} — temper expectations "
+            "and avoid rushing decisions linked to these planets."
+        )
+
+    if moon_shift:
+        flags.append(f"Moon Shifts at {moon_shift['time_ist']}")
+        basis.append(
+            f"Moon shifts from {moon_shift['from_rashi']} to {moon_shift['to_rashi']} "
+            f"at {moon_shift['time_ist']} — pace changes between morning and evening."
+        )
+
+    return flags, basis[:8], vedha_status, dignities
 
 
 def _compute_scores(
@@ -409,15 +573,20 @@ def _compute_scores(
     period_type: HoroscopePeriod,
     rashi_index: int,
     ref_date: date,
+    combust_planets: Optional[List[str]] = None,
 ) -> Dict[str, int]:
     """Compute 100% deterministic Vedic Gochar scores with zero random drift.
 
     Uses classical benefic/malefic houses from Moon sign, Parashari Vedha
-    obstruction, planetary sign dignity, Chandrashtama, Sade Sati, and Dhaiya.
+    obstruction, planetary sign dignity, combustion (Asta), Chandrashtama,
+    Sade Sati, and Dhaiya.
     """
     del ref_date  # strictly driven by actual astronomical positions, zero hash jitter
     by_planet = {t.planet: t for t in transits}
-    _, _, vedha_status, dignities = _analyze_gochar_factors(transits, rashi_index)
+    combust_set = set(combust_planets or [])
+    _, _, vedha_status, dignities = _analyze_gochar_factors(
+        transits, rashi_index, combust_planets=combust_planets
+    )
 
     moon_h = by_planet["Moon"].house_from_sign
     sat_h = by_planet["Saturn"].house_from_sign
@@ -465,6 +634,9 @@ def _compute_scores(
             # Retrograde nuance (strong effort/delays in fast/outer motion)
             if t.retrograde and planet not in ("Rahu", "Ketu"):
                 pts -= 1
+            # Combustion (Asta) modestly lowers planetary yield
+            if planet in combust_set:
+                pts -= 2
 
         # Specific classical domain modifiers
         if domain == "health" and moon_h == 8:
@@ -485,6 +657,7 @@ def _compute_lucky(
     period_type: HoroscopePeriod,
     ref_date: date,
     overall_score: int,
+    auspicious_override: Optional[str] = None,
 ) -> LuckyDetails:
     sign_lord = vedic_analysis.RASHI_LORDS[rashi_index]
     day_lord = _WEEKDAY_LORD[ref_date.weekday()]
@@ -496,7 +669,7 @@ def _compute_lucky(
         chosen_color = day_color if ref_date.weekday() % 2 == 0 else primary_color
         chosen_hex = _PLANET_LUCKY[day_lord][2] if ref_date.weekday() % 2 == 0 else color_hex
         sec_color = primary_color if chosen_color == day_color else day_color
-        auspicious = _AUSPICIOUS_WINDOW_BY_DAY[ref_date.weekday()]
+        auspicious = auspicious_override or _AUSPICIOUS_WINDOW_BY_DAY[ref_date.weekday()]
     else:
         lucky_num = ((primary_num + ref_date.month + ref_date.day - 1) % 9) + 1
         chosen_color = primary_color
@@ -545,10 +718,14 @@ def _build_builtin_prediction(
     scores: Dict[str, int],
     lucky: LuckyDetails,
     fallback_reason: Optional[str] = None,
+    combust_planets: Optional[List[str]] = None,
+    moon_shift: Optional[Dict[str, str]] = None,
 ) -> HoroscopePrediction:
     sa, en = kundali_service.RASHIS[rashi_index]
     by_planet = {t.planet: t for t in transits}
-    special_flags, basis_notes, _, _ = _analyze_gochar_factors(transits, rashi_index)
+    special_flags, basis_notes, _, _ = _analyze_gochar_factors(
+        transits, rashi_index, combust_planets=combust_planets, moon_shift=moon_shift
+    )
     horizon = _horizon_word(period_type)
     jup_h = by_planet["Jupiter"].house_from_sign
     sat_h = by_planet["Saturn"].house_from_sign
@@ -588,6 +765,11 @@ def _build_builtin_prediction(
         focus_note = (
             f"Moon moves through your {moon_h}th house from {sa}, setting the emotional tone."
         )
+        if moon_shift:
+            focus_note += (
+                f" Notice a shift from {moon_shift['from_rashi']} to "
+                f"{moon_shift['to_rashi']} around {moon_shift['time_ist']}."
+            )
     elif period_type == "weekly":
         focus_note = (
             f"Mercury in your {mer_h}th and Venus in your {ven_h}th shape conversations & plans."
@@ -605,8 +787,17 @@ def _build_builtin_prediction(
     headline = (
         f"{en} ({sa}): {lucky.mood} energy with {scores['overall']}% alignment"
     )
+    outlook_phrase = (
+        "An excellent"
+        if scores["overall"] >= 82
+        else "A favorable"
+        if scores["overall"] >= 70
+        else "A balanced"
+        if scores["overall"] >= 58
+        else "A cautious"
+    )
     overview = (
-        f"A {_score_label(scores['overall']).lower()} {period_type} outlook for {en} ({sa}). "
+        f"{outlook_phrase} {period_type} outlook for {en} ({sa}). "
         f"{focus_note} Lead with your strongest domain while keeping expectations grounded."
     )
     tip = (
@@ -647,35 +838,70 @@ async def _generate_prediction(
     transits: List[TransitSummary],
     scores: Dict[str, int],
     lucky: LuckyDetails,
+    combust_planets: Optional[List[str]] = None,
+    moon_shift: Optional[Dict[str, str]] = None,
+    panchang_ctx: Optional[Dict[str, str]] = None,
 ) -> Tuple[HoroscopePrediction, bool]:
     """Generate prediction via Gemini with hard timeout, returning (prediction, is_transient_fb)."""
     settings = get_settings()
     if not settings.gemini_api_key:
         return (
-            _build_builtin_prediction(rashi_index, period_type, ref_date, transits, scores, lucky),
+            _build_builtin_prediction(
+                rashi_index,
+                period_type,
+                ref_date,
+                transits,
+                scores,
+                lucky,
+                combust_planets=combust_planets,
+                moon_shift=moon_shift,
+            ),
             False,
         )
 
     sa, en = kundali_service.RASHIS[rashi_index]
-    special_flags, basis_notes, _, _ = _analyze_gochar_factors(transits, rashi_index)
+    special_flags, basis_notes, _, _ = _analyze_gochar_factors(
+        transits, rashi_index, combust_planets=combust_planets, moon_shift=moon_shift
+    )
     transit_summary = [t.model_dump() for t in transits]
+    panchang_block = (
+        f"Verified Daily Panchang (Ahmedabad / IST reference): {json.dumps(panchang_ctx)}\n"
+        if panchang_ctx
+        else ""
+    )
+    moon_shift_line = (
+        f"Mid-day Moon Rashi Transition: {json.dumps(moon_shift)}\n"
+        if moon_shift
+        else ""
+    )
     prompt = (
         f"You are an expert Vedic astrologer writing a strictly grounded {period_type} horoscope "
         f"for {sa} ({en}) Moon Sign (Rashi) for {date_label}.\n"
         f"Current sidereal Gochar transits (EXACT Swiss Ephemeris positions):\n"
         f"{json.dumps(transit_summary, indent=2)}\n"
-        f"Verified Classical Astrological Flags (Chandrashtama / Sade Sati / Dhaiya / Dignity): "
-        f"{json.dumps(special_flags)}\n"
-        f"Verified Astrological Basis (Vedha & house activations): "
+        f"{panchang_block}"
+        f"{moon_shift_line}"
+        f"Verified Classical Astrological Flags (Chandrashtama / Sade Sati / Dhaiya / "
+        f"Dignity / Combustion Asta): {json.dumps(special_flags)}\n"
+        f"Verified Astrological Basis (Vedha, Asta & house activations): "
         f"{json.dumps(basis_notes)}\n"
         f"Pre-computed domain scores (match this tone strictly): {json.dumps(scores)}\n"
         f"Lucky color: {lucky.color_name}, Lucky number: {lucky.number}, "
-        f"Ruling planet: {lucky.ruling_planet}\n\n"
+        f"Auspicious window: {lucky.auspicious_time}, Ruling planet: {lucky.ruling_planet}\n\n"
+        "Score-to-Tone Rubric (must match scores consistently):\n"
+        "- 82–95: confident, high-momentum, auspicious for action\n"
+        "- 70–81: steady, supportive, constructive progress\n"
+        "- 58–69: balanced, practical, focus on routine & clarity\n"
+        "- Below 58: cautious, patient, prioritize rest & avoid impulsive risks\n\n"
         "Strict Grounding Rules:\n"
-        "- Base EVERY insight ONLY on the verified transits, flags, and scores above. "
+        "- Base EVERY insight ONLY on the verified transits, Panchang, flags, and scores above. "
         "NEVER invent planetary positions, eclipses, or events not present in the JSON.\n"
-        "- If Chandrashtama, Sade Sati, or Dhaiya is listed in flags, reflect its practical "
-        "theme constructively (patience, steady routine, avoiding hasty risks).\n"
+        "- If Chandrashtama, Sade Sati, Dhaiya, or Combustion (Asta) is listed in flags, reflect "
+        "its practical theme constructively (patience, steady routine, avoiding hasty risks).\n"
+        "- If Mid-day Moon Rashi Transition is present, mention the shift between morning and "
+        "evening energy naturally.\n"
+        "- When Daily Panchang is provided, align timing guidance with the auspicious window and "
+        "advise avoiding key decisions during Rahu Kaal.\n"
         "- Write in warm, natural everyday English with ZERO markdown ('**' or '#').\n"
         "- Keep 'mood' very short (2-3 words max, e.g. 'Calm & Focused').\n"
         "- Avoid raw Sanskrit jargon inside the advice. Keep each category 1-2 crisp sentences."
@@ -736,7 +962,15 @@ async def _generate_prediction(
 
     return (
         _build_builtin_prediction(
-            rashi_index, period_type, ref_date, transits, scores, lucky, fallback_reason=reason
+            rashi_index,
+            period_type,
+            ref_date,
+            transits,
+            scores,
+            lucky,
+            fallback_reason=reason,
+            combust_planets=combust_planets,
+            moon_shift=moon_shift,
         ),
         True,
     )
@@ -879,11 +1113,40 @@ async def get_horoscope(
         # Cache miss: compute sky once (offloaded thread) + generate prediction with timeout
         _METRICS["cache_misses"] += 1
         sky = await asyncio.to_thread(_compute_sky_positions, ref_date, norm_ayanamsa)
+        sky_details = await asyncio.to_thread(_compute_sky_details, ref_date, norm_ayanamsa)
+        combust_planets = sky_details["combust"]  # type: ignore[assignment]
+        moon_shift = sky_details["moon_shift"] if period_type == "daily" else None  # type: ignore[assignment]
+        panchang_ctx = (
+            await asyncio.to_thread(_get_daily_panchang_context, ref_date, norm_ayanamsa)
+            if period_type == "daily"
+            else None
+        )
         transits = _build_transits_for_sign(sky, rashi_index)
-        scores = _compute_scores(transits, period_type, rashi_index, ref_date)
-        lucky = _compute_lucky(rashi_index, period_type, ref_date, scores["overall"])
+        scores = _compute_scores(
+            transits,
+            period_type,
+            rashi_index,
+            ref_date,
+            combust_planets=combust_planets,  # type: ignore[arg-type]
+        )
+        lucky = _compute_lucky(
+            rashi_index,
+            period_type,
+            ref_date,
+            scores["overall"],
+            auspicious_override=panchang_ctx["auspicious_window"] if panchang_ctx else None,
+        )
         prediction, is_transient_fb = await _generate_prediction(
-            rashi_index, period_type, date_label, ref_date, transits, scores, lucky
+            rashi_index,
+            period_type,
+            date_label,
+            ref_date,
+            transits,
+            scores,
+            lucky,
+            combust_planets=combust_planets,  # type: ignore[arg-type]
+            moon_shift=moon_shift,  # type: ignore[arg-type]
+            panchang_ctx=panchang_ctx,
         )
         if prediction.generated_by == "gemini":
             _METRICS["gemini_generations"] += 1
@@ -967,6 +1230,14 @@ async def get_all_signs_overview(
     norm_ayanamsa = ayanamsa.strip().upper()
     period_key, ref_date, date_label = _resolve_period(period_type, date_offset=date_offset)
     sky = await asyncio.to_thread(_compute_sky_positions, ref_date, norm_ayanamsa)
+    sky_details = await asyncio.to_thread(_compute_sky_details, ref_date, norm_ayanamsa)
+    combust_planets = sky_details["combust"]  # type: ignore[assignment]
+    moon_shift = sky_details["moon_shift"] if period_type == "daily" else None  # type: ignore[assignment]
+    panchang_ctx = (
+        await asyncio.to_thread(_get_daily_panchang_context, ref_date, norm_ayanamsa)
+        if period_type == "daily"
+        else None
+    )
 
     rows = await db.scalars(
         select(HoroscopeCache).where(
@@ -1004,9 +1275,30 @@ async def get_all_signs_overview(
             continue
 
         transits = _build_transits_for_sign(sky, idx)
-        scores = _compute_scores(transits, period_type, idx, ref_date)
-        lucky = _compute_lucky(idx, period_type, ref_date, scores["overall"])
-        pred = _build_builtin_prediction(idx, period_type, ref_date, transits, scores, lucky)
+        scores = _compute_scores(
+            transits,
+            period_type,
+            idx,
+            ref_date,
+            combust_planets=combust_planets,  # type: ignore[arg-type]
+        )
+        lucky = _compute_lucky(
+            idx,
+            period_type,
+            ref_date,
+            scores["overall"],
+            auspicious_override=panchang_ctx["auspicious_window"] if panchang_ctx else None,
+        )
+        pred = _build_builtin_prediction(
+            idx,
+            period_type,
+            ref_date,
+            transits,
+            scores,
+            lucky,
+            combust_planets=combust_planets,  # type: ignore[arg-type]
+            moon_shift=moon_shift,  # type: ignore[arg-type]
+        )
         cards.append(
             HoroscopeSignOverview(
                 rashi_index=idx,

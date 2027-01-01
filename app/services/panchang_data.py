@@ -74,7 +74,7 @@ CHARA_KARANAS: List[str] = [
     "Balava",
     "Kaulava",
     "Taitila",
-    "Garija",
+    "Garaja",
     "Vanija",
     "Vishti (Bhadra)",
 ]
@@ -268,7 +268,7 @@ LUNAR_FESTIVALS: Dict[
     (6, 1): (
         "Sharad Navratri Begins",
         "festival",
-        "sunrise",
+        "madhyahna",
         "Start of the nine sacred nights honoring Goddess Durga.",
     ),
     (6, 8): (
@@ -378,9 +378,9 @@ LUNAR_FESTIVALS: Dict[
 MUHURAT_RULES: Dict[str, Tuple[str, set[int], set[int], set[int]]] = {
     "marriage": (
         "Marriage (Vivah)",
-        {2, 3, 5, 6, 7, 10, 11, 12, 13, 15},
+        {1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15},
         {3, 4, 9, 11, 12, 14, 16, 18, 20, 25, 26},
-        {0, 2, 3, 4, 6},  # Mon, Wed, Thu, Fri, Sun
+        {0, 1, 2, 3, 4, 5, 6},  # Muhurta Chintamani permits all 7 weekdays under Shuddhi
     ),
     "griha_pravesh": (
         "Housewarming (Griha Pravesh)",

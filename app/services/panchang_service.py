@@ -255,8 +255,8 @@ def _compute_hindu_month(
     if adhika_masa:
         month_name = f"Adhika {month_name}"
 
-    # Vikram Samvat advances on Chaitra Shukla Pratipada (amanta_idx == 0 in spring)
-    if greg_date.month <= 3 and amanta_idx >= 9:
+    # Vikram & Shaka Samvat advance on Chaitra Shukla Pratipada (amanta_idx == 0 in spring)
+    if greg_date.month <= 4 and amanta_idx >= 7:
         vikram = greg_date.year + 56
         shaka = greg_date.year - 79
     else:
@@ -281,6 +281,48 @@ def _tithi_at(jd: float, sid_flag: int) -> int:
     return int(((m_lon - s_lon) % 360.0) // _TITHI_SPAN) + 1
 
 
+def _nak_at(jd: float, sid_flag: int) -> int:
+    _, m_lon = _sun_moon_sidereal(jd, sid_flag)
+    return int(m_lon // _NAK_SPAN) % 27
+
+
+def _matches_vyapti(
+    rule: str,
+    target_month: int,
+    target_tithi: int,
+    jd_sunrise: float,
+    jd_sunset: float,
+    jd_next_sunrise: float,
+    sid_flag: int,
+) -> bool:
+    """Evaluate whether (target_month, target_tithi) prevails under its Shastric Vyapti window."""
+    day_len = max(0.25, jd_sunset - jd_sunrise)
+    night_len = max(0.25, jd_next_sunrise - jd_sunset)
+
+    # Exact timestamp rules (Udaya, Sunset, Pradosh, Moonrise)
+    point_jds = {
+        "sunrise": (jd_sunrise,),
+        "sunset": (jd_sunset,),
+        "pradosh": (jd_sunset + (48.0 / 1440.0),),
+        "moonrise": (jd_sunset + (90.0 / 1440.0),),
+        # Classical daylight/night divisions evaluated as start/end windows so a tithi
+        # ending mid-window (e.g. Ganesh Chaturthi 2027) or skipping sunrise (Sharad Navratri 2027)
+        # is never dropped.
+        "purvahna": (jd_sunrise + (1.0 / 5.0) * day_len, jd_sunrise + (2.0 / 5.0) * day_len),
+        "madhyahna": (jd_sunrise + (2.0 / 5.0) * day_len, jd_sunrise + (3.0 / 5.0) * day_len),
+        "aparahna": (jd_sunrise + (3.0 / 5.0) * day_len, jd_sunrise + (4.0 / 5.0) * day_len),
+        "nishita": (jd_sunset + 0.44 * night_len, jd_sunset + 0.56 * night_len),
+    }
+
+    for eval_jd in point_jds[rule]:
+        if _tithi_at(eval_jd, sid_flag) != target_tithi:
+            continue
+        eval_month, eval_adhika = _amanta_month_index(eval_jd, sid_flag)
+        if not eval_adhika and eval_month == target_month:
+            return True
+    return False
+
+
 def _detect_festivals_for_day(
     greg_date: date,
     weekday_name: str,
@@ -291,10 +333,16 @@ def _detect_festivals_for_day(
     amanta_idx: int,
     adhika_masa: bool,
     tithi_num: int,
+    calendar_system: CalendarSystem = "amanta",
 ) -> List[FestivalItem]:
     items: List[FestivalItem] = []
     paksha_full, _, tithi_name, _ = _tithi_display(tithi_num)
-    month_label = f"Adhika {HINDU_MONTHS[amanta_idx]}" if adhika_masa else HINDU_MONTHS[amanta_idx]
+
+    def _display_month_name(am_idx: int, t_num: int, is_adhika: bool) -> str:
+        disp_idx = (am_idx + 1) % 12 if (calendar_system == "purnimanta" and t_num > 15) else am_idx
+        return f"Adhika {HINDU_MONTHS[disp_idx]}" if is_adhika else HINDU_MONTHS[disp_idx]
+
+    month_label = _display_month_name(amanta_idx, tithi_num, adhika_masa)
     t_label = f"{month_label} {paksha_full.split()[0]} {tithi_name}"
 
     # Fixed Gregorian holidays
@@ -358,17 +406,89 @@ def _detect_festivals_for_day(
     for (f_month, f_tithi), (f_name, f_cat, rule, f_desc) in LUNAR_FESTIVALS.items():
         if adhika_masa:
             continue
-        eval_jd = vyapti_jds[rule]
-        eval_t = _tithi_at(eval_jd, sid_flag)
-        if eval_t != f_tithi:
+        # Holi (Dhulandi) is celebrated the morning immediately after Holika Dahan
+        if (f_month, f_tithi) == (11, 16):
+            prev_was_holika = _matches_vyapti(
+                "pradosh", 11, 15, jd_sunrise - 1.0, jd_sunset - 1.0, jd_next_sunrise - 1.0, sid_flag
+            )
+            if not prev_was_holika:
+                continue
+            p_full, _, tn, _ = _tithi_display(16)
+            items.append(
+                FestivalItem(
+                    date=greg_date,
+                    weekday=weekday_name,
+                    name=f_name,
+                    category=f_cat,
+                    description=f_desc,
+                    tithi_label=f"{_display_month_name(11, 16, False)} {p_full.split()[0]} {tn}",
+                )
+            )
             continue
-        eval_month, eval_adhika = _amanta_month_index(eval_jd, sid_flag)
-        if eval_adhika or eval_month != f_month:
+
+        # Krishna Janmashtami (Drik Panchang / Vaishnava rule): prefer the day with
+        # Udaya Ashtami + Rohini Nakshatra at Nishita if present; otherwise Nishita Ashtami.
+        if (f_month, f_tithi) == (4, 23):
+            sr_t = _tithi_at(jd_sunrise, sid_flag)
+            nish_mid = jd_sunset + 0.50 * night_len
+            next_nish_mid = (jd_sunset + 1.0) + 0.50 * night_len
+            is_vaishnava_today = (
+                sr_t == 23
+                and _nak_at(nish_mid, sid_flag) == 3  # Rohini
+                and amanta_idx == 4
+            )
+            is_vaishnava_tomorrow = (
+                _tithi_at(jd_next_sunrise, sid_flag) == 23
+                and _nak_at(next_nish_mid, sid_flag) == 3  # Rohini
+                and _amanta_month_index(jd_next_sunrise, sid_flag)[0] == 4
+            )
+            if is_vaishnava_tomorrow:
+                continue
+            if not is_vaishnava_today:
+                matched_today = _matches_vyapti(
+                    rule, f_month, f_tithi, jd_sunrise, jd_sunset, jd_next_sunrise, sid_flag
+                )
+                matched_prev = _matches_vyapti(
+                    rule,
+                    f_month,
+                    f_tithi,
+                    jd_sunrise - 1.0,
+                    jd_sunset - 1.0,
+                    jd_next_sunrise - 1.0,
+                    sid_flag,
+                )
+                if not matched_today or matched_prev:
+                    continue
+            p_full, _, tn, _ = _tithi_display(23)
+            items.append(
+                FestivalItem(
+                    date=greg_date,
+                    weekday=weekday_name,
+                    name=f_name,
+                    category=f_cat,
+                    description=f_desc,
+                    tithi_label=f"{_display_month_name(4, 23, False)} {p_full.split()[0]} {tn}",
+                )
+            )
+            continue
+
+        matched_today = _matches_vyapti(
+            rule, f_month, f_tithi, jd_sunrise, jd_sunset, jd_next_sunrise, sid_flag
+        )
+        if not matched_today:
             continue
         # Only place on the first day the Vyapti condition matches
-        if _tithi_at(prev_vyapti_jds[rule], sid_flag) == f_tithi:
+        if _matches_vyapti(
+            rule,
+            f_month,
+            f_tithi,
+            jd_sunrise - 1.0,
+            jd_sunset - 1.0,
+            jd_next_sunrise - 1.0,
+            sid_flag,
+        ):
             continue
-        p_full, _, tn, _ = _tithi_display(eval_t)
+        p_full, _, tn, _ = _tithi_display(f_tithi)
         items.append(
             FestivalItem(
                 date=greg_date,
@@ -376,7 +496,7 @@ def _detect_festivals_for_day(
                 name=f_name,
                 category=f_cat,
                 description=f_desc,
-                tithi_label=f"{HINDU_MONTHS[eval_month]} {p_full.split()[0]} {tn}",
+                tithi_label=f"{_display_month_name(f_month, f_tithi, False)} {p_full.split()[0]} {tn}",
             )
         )
 
@@ -521,8 +641,8 @@ def _compute_daily_sync(
         if jd_next_sunrise is None or jd_next_sunrise <= jd_sunset:
             jd_next_sunrise = jd_sunset + 12.0 / 24.0
 
-        jd_moonrise = _rise_or_set(jd_mid, swe.MOON, swe.CALC_RISE, lat, lon)
-        jd_moonset = _rise_or_set(jd_mid, swe.MOON, swe.CALC_SET, lat, lon)
+        jd_moonrise = _rise_or_set(jd_sunrise, swe.MOON, swe.CALC_RISE, lat, lon)
+        jd_moonset = _rise_or_set(jd_sunrise, swe.MOON, swe.CALC_SET, lat, lon)
 
         sun_lon, moon_lon = _sun_moon_sidereal(jd_sunrise, sid_flag)
 
@@ -625,6 +745,7 @@ def _compute_daily_sync(
             amanta_idx=amanta_idx,
             adhika_masa=amanta_adhika,
             tithi_num=tithi_num,
+            calendar_system=calendar_system,
         )
 
     t_end_dt = _jd_to_local_dt(tithi_end_jd, tz)
@@ -634,13 +755,13 @@ def _compute_daily_sync(
     k2_end_dt = _jd_to_local_dt(second_karana_end_jd, tz)
 
     moonrise_str = (
-        _fmt_clock(_jd_to_local_dt(jd_moonrise, tz))
-        if jd_moonrise is not None and _jd_to_local_dt(jd_moonrise, tz).date() == target_date
+        _fmt_time(_jd_to_local_dt(jd_moonrise, tz), target_date)
+        if jd_moonrise is not None and jd_sunrise <= jd_moonrise < jd_next_sunrise
         else None
     )
     moonset_str = (
-        _fmt_clock(_jd_to_local_dt(jd_moonset, tz))
-        if jd_moonset is not None and _jd_to_local_dt(jd_moonset, tz).date() == target_date
+        _fmt_time(_jd_to_local_dt(jd_moonset, tz), target_date)
+        if jd_moonset is not None and jd_sunrise <= jd_moonset < jd_next_sunrise
         else None
     )
 
@@ -774,6 +895,7 @@ def _compute_calendar_sync(
                 amanta_idx=amanta_idx,
                 adhika_masa=amanta_adhika,
                 tithi_num=tithi_num,
+                calendar_system=calendar_system,
             )
             days.append(
                 CalendarDayCell(
@@ -804,6 +926,160 @@ def _compute_calendar_sync(
         lunar_months_covered=lunar_months_seen,
         days=days,
     )
+
+
+# Classical Muhurta Chintamani Vivah & Griha Pravesh constants
+_VIVAH_ALLOWED_SUN_RASHIS = {0, 1, 2, 7, 9, 10}  # Mesha, Vrishabha, Mithuna, Vrishchika, Makara, Kumbha
+_GRIHA_ALLOWED_LUNAR_MONTHS = {1, 2, 10, 11}  # Vaishakha, Jyeshtha, Magha, Phalguna (Amanta)
+_STHIRA_LAGNAS = {1, 4, 7, 10}  # Vrishabha, Simha, Vrishchika, Kumbha (fixed signs)
+# Classical Vivah Nakshatra Pada exclusions: (nak_idx, pada_1_to_4)
+_VIVAH_EXCLUDED_PADAS = {
+    (9, 1),   # Magha Pada 1
+    (18, 1),  # Mula Pada 1
+    (26, 4),  # Revati Pada 4
+}
+
+
+def _angular_sep_deg(a: float, b: float) -> float:
+    diff = abs((a - b) % 360.0)
+    return min(diff, 360.0 - diff)
+
+
+def _is_guru_or_shukra_asta(jd_ut: float, sid_flag: int) -> bool:
+    """Return True if Jupiter (Guru) or Venus (Shukra) is combust (Asta) near the Sun."""
+    flags = sid_flag | swe.FLG_SWIEPH | swe.FLG_SPEED
+    sun_lon = swe.calc_ut(jd_ut, swe.SUN, flags)[0][0] % 360.0
+
+    jup_xx = swe.calc_ut(jd_ut, swe.JUPITER, flags)[0]
+    jup_lon = jup_xx[0] % 360.0
+    if _angular_sep_deg(jup_lon, sun_lon) <= 11.0:
+        return True
+
+    ven_xx = swe.calc_ut(jd_ut, swe.VENUS, flags)[0]
+    ven_lon = ven_xx[0] % 360.0
+    ven_orb = 8.0 if ven_xx[3] < 0.0 else 10.0
+    return _angular_sep_deg(ven_lon, sun_lon) <= ven_orb
+
+
+def _is_chaturmas(amanta_idx: int, tithi_num: int) -> bool:
+    """True from Ashadha Shukla Ekadashi (3, 11) through Kartika Shukla Dashi (7, 10)."""
+    if amanta_idx in (4, 5, 6):
+        return True
+    if amanta_idx == 3 and tithi_num >= 11:
+        return True
+    if amanta_idx == 7 and tithi_num < 11:
+        return True
+    return False
+
+
+def _find_bhadra_intervals(
+    jd_sunrise: float,
+    jd_sunset: float,
+    sid_flag: int,
+) -> List[Tuple[float, float]]:
+    """Return all JD sub-intervals within [jd_sunrise, jd_sunset] where Vishti (Bhadra) prevails."""
+    intervals: List[Tuple[float, float]] = []
+    steps = 24  # ~30-min scan grid, refined on entry/exit
+    step_jd = (jd_sunset - jd_sunrise) / steps
+
+    def _is_vishti(jd: float) -> bool:
+        s_lon, m_lon = _sun_moon_sidereal(jd, sid_flag)
+        k_idx = int(((m_lon - s_lon) % 360.0) // _KARANA_SPAN) % 60
+        return _karana_name(k_idx) == "Vishti (Bhadra)"
+
+    in_bhadra = _is_vishti(jd_sunrise)
+    cur_start = jd_sunrise if in_bhadra else None
+    for i in range(1, steps + 1):
+        t_cur = jd_sunrise + i * step_jd
+        now_vishti = _is_vishti(t_cur)
+        if not in_bhadra and now_vishti:
+            lo, hi = t_cur - step_jd, t_cur
+            for _ in range(10):
+                mid = (lo + hi) * 0.5
+                if _is_vishti(mid):
+                    hi = mid
+                else:
+                    lo = mid
+            cur_start = hi
+            in_bhadra = True
+        elif in_bhadra and not now_vishti and cur_start is not None:
+            lo, hi = t_cur - step_jd, t_cur
+            for _ in range(10):
+                mid = (lo + hi) * 0.5
+                if _is_vishti(mid):
+                    lo = mid
+                else:
+                    hi = mid
+            intervals.append((cur_start, lo))
+            cur_start = None
+            in_bhadra = False
+
+    if in_bhadra and cur_start is not None:
+        intervals.append((cur_start, jd_sunset))
+    return intervals
+
+
+def _subtract_intervals(
+    base: Tuple[float, float],
+    blocked: List[Tuple[float, float]],
+) -> List[Tuple[float, float]]:
+    """Subtract blocked [start, end] intervals from a base interval."""
+    segments = [base]
+    for b_s, b_e in blocked:
+        nxt: List[Tuple[float, float]] = []
+        for s, e in segments:
+            if b_e <= s or b_s >= e:
+                nxt.append((s, e))
+                continue
+            if b_s > s:
+                nxt.append((s, b_s))
+            if b_e < e:
+                nxt.append((b_e, e))
+        segments = nxt
+    return segments
+
+
+def _find_sthira_lagna_window(
+    jd_sunrise: float,
+    jd_sunset: float,
+    lat: float,
+    lon: float,
+    sid_flag: int,
+    blocked: List[Tuple[float, float]],
+    min_minutes: float = 20.0,
+) -> Optional[Tuple[float, float, str]]:
+    """Find the longest daytime Sthira (Fixed) Lagna window outside blocked periods."""
+    steps = 96  # ~7.5-min resolution
+    step_jd = (jd_sunset - jd_sunrise) / steps
+    min_jd = min_minutes / 1440.0
+
+    best: Optional[Tuple[float, float, str]] = None
+    cur_rashi: Optional[int] = None
+    cur_start: Optional[float] = None
+
+    def _consider(r_idx: int, s_jd: float, e_jd: float) -> None:
+        nonlocal best
+        if r_idx not in _STHIRA_LAGNAS:
+            return
+        for seg_s, seg_e in _subtract_intervals((s_jd, e_jd), blocked):
+            if seg_e - seg_s >= min_jd:
+                if best is None or (seg_e - seg_s) > (best[1] - best[0]):
+                    best = (seg_s, seg_e, kundali_service.RASHIS[r_idx][0])
+
+    for i in range(steps + 1):
+        t_cur = jd_sunrise + i * step_jd
+        _, ascmc = swe.houses_ex(t_cur, lat, lon, b"W", sid_flag)
+        r_idx = int((ascmc[0] % 360.0) // 30.0) % 12
+        if cur_rashi is None:
+            cur_rashi = r_idx
+            cur_start = t_cur
+        elif r_idx != cur_rashi and cur_start is not None:
+            _consider(cur_rashi, cur_start, t_cur)
+            cur_rashi = r_idx
+            cur_start = t_cur
+    if cur_rashi is not None and cur_start is not None:
+        _consider(cur_rashi, cur_start, jd_sunset)
+    return best
 
 
 def _compute_auspicious_sync(
@@ -838,30 +1114,80 @@ def _compute_auspicious_sync(
             tithi_num = int(elong // _TITHI_SPAN) + 1
             tithi_in_paksha = tithi_num if tithi_num <= 15 else tithi_num - 15
             nak_idx = int(moon_lon // _NAK_SPAN) % 27
+            nak_pada = int((moon_lon % _NAK_SPAN) // (_NAK_SPAN / 4.0)) + 1
+            sun_rashi = int(sun_lon // 30.0) % 12
+            amanta_idx, is_adhika = _amanta_month_index(jd_sunrise, sid_flag)
 
             # Exclude Amavasya, Rikta tithis (4,9,14), and non-matching Nakshatra
             if tithi_num == 30 or tithi_in_paksha not in good_tithis or nak_idx not in good_naks:
                 continue
 
-            # For Marriage, also skip classical Kharmas (Sun in Sagittarius 8 or Pisces 11)
-            sun_rashi = int(sun_lon // 30.0) % 12
-            if category == "marriage" and sun_rashi in (8, 11):
-                continue
-
-            # Pick the best "good" (Amrit/Shubh/Labh) daytime Choghadiya outside Rahu Kaal
-            sr_dt = _jd_to_local_dt(jd_sunrise, tz)
-            ss_dt = _jd_to_local_dt(jd_sunset, tz)
-            rahu_slot = RAHU_KAAL_SLOT[wd]
-            slot_sec = (ss_dt - sr_dt).total_seconds() / 8.0
-            chosen_idx = 0
-            for idx, cname in enumerate(DAY_CHOGHADIYA[wd]):
-                if idx + 1 == rahu_slot:
+            # Universal Shastric blackouts for Marriage & Griha Pravesh
+            if category in ("marriage", "griha_pravesh"):
+                # Kharmas / Malmas (Sun in Dhanu or Meena)
+                if sun_rashi in (8, 11):
                     continue
-                if CHOGHADIYA_META[cname][0] == "good":
-                    chosen_idx = idx
-                    break
-            win_s = sr_dt + timedelta(seconds=chosen_idx * slot_sec)
-            win_e = sr_dt + timedelta(seconds=(chosen_idx + 1) * slot_sec)
+                # Adhika Masa (leap lunar month)
+                if is_adhika:
+                    continue
+                # Chaturmas (Ashadha Shukla Ekadashi -> Kartika Shukla Ekadashi)
+                if _is_chaturmas(amanta_idx, tithi_num):
+                    continue
+                # Guru Asta / Shukra Asta (Jupiter or Venus combust)
+                if _is_guru_or_shukra_asta(jd_sunrise, sid_flag):
+                    continue
+
+            if category == "marriage":
+                # Muhurta Chintamani allowed Solar Months for Vivah
+                if sun_rashi not in _VIVAH_ALLOWED_SUN_RASHIS:
+                    continue
+                # Reject Magha P1, Mula P1, Revati P4
+                if (nak_idx, nak_pada) in _VIVAH_EXCLUDED_PADAS:
+                    continue
+            elif category == "griha_pravesh":
+                # Preferred lunar months: Vaishakha, Jyeshtha, Magha, Phalguna
+                if amanta_idx not in _GRIHA_ALLOWED_LUNAR_MONTHS:
+                    continue
+
+            # Build blocked daytime intervals: Rahu Kaal + Vishti (Bhadra) Karana
+            day_len_jd = jd_sunset - jd_sunrise
+            rahu_slot = RAHU_KAAL_SLOT[wd]
+            rahu_s_jd = jd_sunrise + (rahu_slot - 1) * (day_len_jd / 8.0)
+            rahu_e_jd = jd_sunrise + rahu_slot * (day_len_jd / 8.0)
+            bhadra_intervals = _find_bhadra_intervals(jd_sunrise, jd_sunset, sid_flag)
+            blocked: List[Tuple[float, float]] = [(rahu_s_jd, rahu_e_jd), *bhadra_intervals]
+
+            # Choose exact auspicious window (clipped outside Rahu Kaal & Bhadra)
+            window_note = ""
+            chosen_win: Optional[Tuple[float, float]] = None
+            min_jd = 20.0 / 1440.0
+
+            if category == "griha_pravesh":
+                sthira = _find_sthira_lagna_window(
+                    jd_sunrise, jd_sunset, lat, lon, sid_flag, blocked
+                )
+                if sthira is None:
+                    continue
+                chosen_win = (sthira[0], sthira[1])
+                window_note = f"{sthira[2]} Sthira Lagna"
+            else:
+                slot_jd = day_len_jd / 8.0
+                for idx, cname in enumerate(DAY_CHOGHADIYA[wd]):
+                    if CHOGHADIYA_META[cname][0] != "good":
+                        continue
+                    s_jd = jd_sunrise + idx * slot_jd
+                    e_jd = s_jd + slot_jd
+                    segs = _subtract_intervals((s_jd, e_jd), blocked)
+                    best_seg = max(segs, key=lambda pair: pair[1] - pair[0], default=None)
+                    if best_seg is not None and (best_seg[1] - best_seg[0]) >= min_jd:
+                        chosen_win = best_seg
+                        window_note = f"{cname} Choghadiya"
+                        break
+                if chosen_win is None:
+                    continue
+
+            win_s = _jd_to_local_dt(chosen_win[0], tz)
+            win_e = _jd_to_local_dt(chosen_win[1], tz)
 
             paksha_full, _, tithi_name, _ = _tithi_display(tithi_num)
             nak_name = kundali_service.NAKSHATRAS[nak_idx]
@@ -874,6 +1200,7 @@ def _compute_auspicious_sync(
                 score += 5
             score = min(98, score)
 
+            bhadra_suffix = " (Bhadra-free)" if bhadra_intervals else ""
             results.append(
                 AuspiciousDateItem(
                     date=d,
@@ -886,7 +1213,7 @@ def _compute_auspicious_sync(
                     quality_score=score,
                     reason=(
                         f"{paksha_full.split()[0]} {tithi_name} with {nak_name} Nakshatra "
-                        f"on {d.strftime('%A')} ({DAY_CHOGHADIYA[wd][chosen_idx]} Choghadiya)."
+                        f"on {d.strftime('%A')} ({window_note}{bhadra_suffix})."
                     ),
                 )
             )
@@ -1041,7 +1368,7 @@ async def get_auspicious_dates(
 ) -> AuspiciousDatesResponse:
     norm_ay = ayanamsa.strip().upper()
     key = (
-        f"panchang:v4:muhurat:{category}:{year}-{month:02d}:"
+        f"panchang:v5:muhurat:{category}:{year}-{month:02d}:"
         f"{_coord_bucket(lat, lon, tz)}:{norm_ay}:{calendar_system}"
     )
 
